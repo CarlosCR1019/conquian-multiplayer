@@ -1,0 +1,10 @@
+{
+  "name": "Conquian Online",
+  "short_name": "Conquian",
+  "description": "Juego de Conquian multijugador con baraja española",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#3b82f6",
+  "icons": []
+}

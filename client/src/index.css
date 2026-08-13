@@ -1,0 +1,355 @@
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap');
+
+:root {
+  --bg-dark: #0f172a;
+  --bg-panel: rgba(30, 41, 59, 0.7);
+  --primary: #3b82f6;
+  --primary-hover: #2563eb;
+  --accent: #10b981;
+  --text-main: #f8fafc;
+  --text-muted: #94a3b8;
+  --card-bg: #ffffff;
+  --border-color: rgba(255, 255, 255, 0.1);
+  --app-bg: radial-gradient(circle at 50% -20%, #1e293b, #0f172a 80%);
+}
+
+[data-theme="light"] {
+  --bg-dark: #f1f5f9;
+  --bg-panel: rgba(255, 255, 255, 0.7);
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --accent: #059669;
+  --text-main: #0f172a;
+  --text-muted: #475569;
+  --card-bg: #ffffff;
+  --border-color: rgba(0, 0, 0, 0.1);
+  --app-bg: radial-gradient(circle at 50% -20%, #e2e8f0, #cbd5e1 80%);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: 'Outfit', sans-serif;
+  background-color: #064e3b; /* Casino Emerald Green */
+  background-image: radial-gradient(circle at 50% -20%, #047857, #022c22 80%),
+                    radial-gradient(circle at 100% 50%, rgba(251, 191, 36, 0.05), transparent 50%),
+                    radial-gradient(circle at 0% 100%, rgba(251, 191, 36, 0.05), transparent 50%);
+  color: var(--text-main);
+  min-height: 100vh;
+  overflow: hidden; /* App feels like a game */
+}
+
+/* Glassmorphism utilities */
+.glass {
+  background: rgba(2, 44, 34, 0.6);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(251, 191, 36, 0.2); /* Golden border */
+  box-shadow: 0 10px 40px -10px rgba(0, 0, 0, 0.6);
+  border-radius: 20px;
+}
+
+.btn {
+  background: var(--primary);
+  color: white;
+  border: none;
+  padding: 12px 24px;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 1rem;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-family: 'Outfit', sans-serif;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn:hover {
+  background: var(--primary-hover);
+  transform: translateY(-2px);
+}
+
+.input-field {
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--border-color);
+  color: white;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 1rem;
+  width: 100%;
+  font-family: 'Outfit', sans-serif;
+}
+.input-field:focus {
+  outline: 2px solid var(--primary);
+}
+
+/* Layout */
+.app-container {
+  height: 100vh;
+  width: 100vw;
+  display: flex;
+  flex-direction: column;
+  background: var(--app-bg);
+}
+
+.lobby {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 20px;
+}
+
+.lobby-box {
+  padding: 40px;
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  text-align: center;
+}
+
+.lobby-title {
+  font-size: 2.5rem;
+  font-weight: 800;
+  background: linear-gradient(to right, #60a5fa, #a78bfa);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  margin-bottom: 10px;
+}
+
+/* Game Table */
+.game-table {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow-y: auto;
+  padding-bottom: 50px;
+}
+
+.top-bar {
+  padding: 15px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border-color);
+  background: rgba(15, 23, 42, 0.8);
+  z-index: 10;
+}
+
+.opponent-area {
+  height: 120px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.1);
+}
+
+.center-area {
+  flex: 1;
+  display: flex;
+  gap: 40px;
+  padding: 20px;
+}
+
+.deck-area {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  align-items: center;
+  justify-content: center;
+  width: 200px;
+  border-right: 1px dashed rgba(255, 255, 255, 0.1);
+}
+
+.melds-area {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-content: flex-start;
+  padding: 20px;
+}
+
+.player-area {
+  height: 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-top: 1px dashed rgba(255, 255, 255, 0.1);
+  background: linear-gradient(to top, rgba(59, 130, 246, 0.1), transparent);
+}
+
+.hand-container {
+  display: flex;
+  gap: -40px; /* Overlap */
+  padding: 20px;
+  align-items: flex-end;
+}
+
+/* Playing Card */
+.playing-card {
+  width: 100px;
+  height: 150px;
+  background: linear-gradient(135deg, #ffffff 0%, #f1f5f9 100%);
+  border-radius: 12px;
+  border: 2px solid #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px;
+  box-shadow: 
+    0 4px 6px -1px rgba(0, 0, 0, 0.2), 
+    0 10px 15px -3px rgba(0, 0, 0, 0.3),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.8);
+  cursor: grab;
+  position: relative;
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s;
+  user-select: none;
+  font-weight: 800;
+  font-size: 1.4rem;
+}
+
+.playing-card:hover {
+  transform: translateY(-8px) scale(1.05);
+  box-shadow: 
+    0 20px 25px -5px rgba(0, 0, 0, 0.4), 
+    0 8px 10px -6px rgba(0, 0, 0, 0.2),
+    inset 0 0 0 1px rgba(255, 255, 255, 1);
+  z-index: 100 !important;
+}
+
+.playing-card:active {
+  cursor: grabbing;
+  transform: scale(0.95);
+}
+
+.playing-card.facedown {
+  background: 
+    linear-gradient(135deg, #1e3a8a 0%, #0f172a 100%),
+    repeating-linear-gradient(45deg, transparent, transparent 10px, rgba(255, 255, 255, 0.05) 10px, rgba(255, 255, 255, 0.05) 20px),
+    radial-gradient(circle at center, rgba(37, 99, 235, 0.5) 0%, transparent 70%);
+  background-blend-mode: overlay;
+  border: 4px solid #fff;
+  box-shadow: 
+    inset 0 0 10px rgba(0,0,0,0.8),
+    0 4px 6px -1px rgba(0, 0, 0, 0.5);
+  border-radius: 12px;
+}
+.playing-card.facedown::after {
+  content: "♦";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 2.5rem;
+  color: rgba(255,255,255,0.15);
+}
+
+.card-value {
+  font-size: 1.6rem;
+  font-weight: 800;
+  position: absolute;
+  top: 4px;
+  left: 10px;
+  text-shadow: 1px 1px 0 rgba(255,255,255,0.8);
+}
+
+.card-value-bottom {
+  font-size: 1.6rem;
+  font-weight: 800;
+  position: absolute;
+  bottom: 4px;
+  right: 10px;
+  transform: rotate(180deg);
+  text-shadow: 1px 1px 0 rgba(255,255,255,0.8);
+}
+
+.card-suit {
+  width: 48px;
+  height: 48px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 4px 6px rgba(0,0,0,0.2));
+}
+
+.card-suit svg {
+  width: 100%;
+  height: 100%;
+}
+
+@keyframes goldShine {
+  0% { background-position: 200% center; }
+  100% { background-position: -200% center; }
+}
+
+.playing-card::after {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  border-radius: 12px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(251, 191, 36, 0.15) 50%,
+    transparent 100%
+  );
+  background-size: 200% auto;
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+}
+
+.playing-card:hover::after {
+  opacity: 1;
+  animation: goldShine 2s linear infinite;
+}
+
+.card-wrapper {
+  position: relative;
+}
+
+/* Zone Highlights */
+.drop-zone {
+  min-width: 100px;
+  min-height: 150px;
+  border-radius: 12px;
+  border: 2px dashed rgba(255, 255, 255, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+/* Responsive / Mobile Optimization */
+@media (max-width: 768px) {
+  .playing-card { width: 65px; height: 95px; padding: 6px; border-radius: 8px; font-size: 1.1rem; }
+  .card-value { font-size: 1.1rem; }
+  .card-suit.large { display: none; }
+  .playing-card.facedown::after { font-size: 1.5rem; }
+  .drop-zone { min-width: 65px; min-height: 95px; }
+  .hand-container { gap: -30px; padding: 10px; }
+  .center-area { flex-direction: column; gap: 15px; padding: 10px; overflow-x: auto; }
+  .deck-area { flex-direction: row; width: 100%; border-right: none; border-bottom: 1px dashed rgba(255, 255, 255, 0.1); padding-bottom: 15px; }
+  .melds-area { padding: 10px; gap: 10px; }
+  .top-bar { padding: 10px; flex-wrap: wrap; gap: 8px; font-size: 0.8rem; }
+  .top-bar .btn { padding: 6px 10px; font-size: 0.8rem; }
+  .top-bar strong { font-size: 0.9rem; }
+  .opponent-area { height: 100px; }
+  .player-area { height: 120px; }
+  .lobby-box { padding: 20px; }
+  .lobby-title { font-size: 2rem; }
+}
