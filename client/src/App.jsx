@@ -216,7 +216,9 @@ function App() {
   const dealCards = () => {
     if (room) {
       if (coins < 50) {
-        return alert('No tienes suficientes monedas para jugar (Costo: 50 🪙)');
+        alert('¡Te quedaste sin monedas! El banco te ha regalado 500 🪙 para que sigas jugando.');
+        setCoins(500);
+        return;
       }
       
       const isGameStarted = me?.hand?.length > 0 || room.table.length > 0;
