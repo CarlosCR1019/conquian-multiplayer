@@ -273,6 +273,9 @@ io.on('connection', (socket) => {
   socket.on('dealCards', ({ roomId }) => {
     const room = rooms[roomId];
     if (!room) return;
+    if (Object.keys(room.players).length < 2 && !room.isBotMatch) {
+      return;
+    }
 
     room.deck = generateDeck();
     room.discard = [];

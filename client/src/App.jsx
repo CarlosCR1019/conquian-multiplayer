@@ -443,7 +443,17 @@ function App() {
             <button className="btn" onClick={() => socket.emit('passTurn', { roomId: room.id })} style={{ padding: '8px 16px', fontSize: '0.9rem', background: '#eab308' }}>
                Pasar Turno
             </button>
-            <button className="btn" onClick={dealCards} style={{ padding: '8px 16px', fontSize: '0.9rem' }}>
+            <button 
+              className="btn" 
+              onClick={dealCards} 
+              disabled={Object.keys(room.players).length < 2 && !room.isBotMatch}
+              style={{ 
+                padding: '8px 16px', 
+                fontSize: '0.9rem',
+                opacity: (Object.keys(room.players).length < 2 && !room.isBotMatch) ? 0.5 : 1,
+                cursor: (Object.keys(room.players).length < 2 && !room.isBotMatch) ? 'not-allowed' : 'pointer'
+              }}
+            >
               <Swords size={16} /> Repartir Cartas
             </button>
           </div>
