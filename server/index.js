@@ -3,6 +3,14 @@ const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const path = require('path');
+const {
+  getDifficultyConfig,
+  generateDeck,
+  isValidMeld,
+  canExtendMeld,
+  chooseExchangeCard,
+  planAITurn
+} = require('./gameLogic');
 
 const app = express();
 app.use(cors());
@@ -18,315 +26,412 @@ const io = new Server(server, {
 const PORT = process.env.PORT || 3001;
 const rooms = {};
 
-const generateDeck = () => {
-  const suits = ['oros', 'copas', 'espadas', 'bastos'];
-  const values = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12];
-  const deck = [];
-  suits.forEach(suit => {
-    values.forEach(value => {
-      deck.push({ id: `${suit}-${value}`, suit, value });
-    });
-  });
-  for (let i = deck.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [deck[i], deck[j]] = [deck[j], deck[i]];
+const formatMeldLabel = (meldType, cards) => {
+  if (!cards || cards.length === 0) return 'un grupo';
+  if (meldType === 'tercia') {
+    const label = cards.length === 4 ? 'Cuarteto' : 'Tercia';
+    return `${label} de ${cards[0].value}`;
   }
-  return deck;
+  if (meldType === 'corrida') {
+    return `Corrida de ${cards[0].suit}`;
+  }
+  return `un grupo (${cards.length} cartas)`;
 };
 
-const getSequenceIndex = (val) => {
-  if (val <= 7) return val;
-  if (val === 10) return 8;
-  if (val === 11) return 9;
-  if (val === 12) return 10;
-  return -1;
-};
+const sanitizeRoomForPlayer = (room, viewerId) => {
+  const sanitizedPlayers = {};
+  for (const [playerId, player] of Object.entries(room.players)) {
+    const revealHand = playerId === viewerId || Boolean(room.winner);
+    sanitizedPlayers[playerId] = {
+      id: player.id,
+      name: player.name,
+      isBot: Boolean(player.isBot),
+      handCount: player.hand.length,
+      hand: revealHand
+        ? player.hand
+        : player.hand.map((_, idx) => ({ id: `hidden-${playerId}-${idx}`, hidden: true }))
+    };
+  }
 
-const findBestMeld = (hand, optionalCard) => {
-  const cardsToEvaluate = optionalCard ? [...hand, optionalCard] : [...hand];
-  
-  // Buscar Tercias
-  const valueCounts = {};
-  cardsToEvaluate.forEach(c => {
-    if (!valueCounts[c.value]) valueCounts[c.value] = [];
-    valueCounts[c.value].push(c);
-  });
-  
-  for (let val in valueCounts) {
-    if (valueCounts[val].length >= 3) {
-      const meld = valueCounts[val].slice(0, 3);
-      if (optionalCard && !meld.find(c => c.id === optionalCard.id)) continue;
-      return meld;
+  const sanitizedExchange = {};
+  if (room.exchangeSelections) {
+    for (const [playerId, cardId] of Object.entries(room.exchangeSelections)) {
+      sanitizedExchange[playerId] = playerId === viewerId ? cardId : true;
     }
   }
 
-  // Buscar Corridas
-  const suits = ['oros', 'copas', 'espadas', 'bastos'];
-  for (let suit of suits) {
-    const suitCards = cardsToEvaluate.filter(c => c.suit === suit).sort((a, b) => getSequenceIndex(a.value) - getSequenceIndex(b.value));
-    if (suitCards.length >= 3) {
-      for (let i = 0; i <= suitCards.length - 3; i++) {
-        const c1 = suitCards[i];
-        const c2 = suitCards[i+1];
-        const c3 = suitCards[i+2];
-        if (
-          getSequenceIndex(c2.value) === getSequenceIndex(c1.value) + 1 &&
-          getSequenceIndex(c3.value) === getSequenceIndex(c2.value) + 1
-        ) {
-          const meld = [c1, c2, c3];
-          if (optionalCard && !meld.find(c => c.id === optionalCard.id)) continue;
-          return meld;
-        }
-      }
-    }
+  const deckLen = room.deck.length;
+  const sanitizedDeck = room.deck.map((_, idx) => ({
+    id: `deck-${deckLen - idx}`,
+    hidden: true
+  }));
+
+  return {
+    id: room.id,
+    isBotMatch: room.isBotMatch,
+    difficulty: room.difficulty,
+    gameMode: room.gameMode,
+    stake: room.stake,
+    reward: room.reward,
+    xpWin: room.xpWin,
+    xpLoss: room.xpLoss,
+    players: sanitizedPlayers,
+    deck: sanitizedDeck,
+    deckCount: deckLen,
+    discard: room.discard,
+    table: room.table,
+    currentTurn: room.currentTurn,
+    hasDrawn: room.hasDrawn,
+    mustDiscard: room.mustDiscard,
+    winner: room.winner,
+    winReason: room.winReason,
+    phase: room.phase,
+    exchangeSelections: sanitizedExchange,
+    lastAction: room.lastAction,
+    aiThinking: room.aiThinking,
+    turnNumber: room.turnNumber,
+    gameId: room.gameId
+  };
+};
+
+const emitRoomState = (roomId) => {
+  const room = rooms[roomId];
+  if (!room) return;
+  for (const playerId of Object.keys(room.players)) {
+    if (playerId.startsWith('bot_')) continue;
+    io.to(playerId).emit('roomUpdated', sanitizeRoomForPlayer(room, playerId));
   }
-  return null;
 };
 
-const getSequenceNeighbors = (val) => {
-  if (val === 1) return [2];
-  if (val === 2) return [1, 3];
-  if (val === 3) return [2, 4];
-  if (val === 4) return [3, 5];
-  if (val === 5) return [4, 6];
-  if (val === 6) return [5, 7];
-  if (val === 7) return [6, 10];
-  if (val === 10) return [7, 11];
-  if (val === 11) return [10, 12];
-  if (val === 12) return [11];
-  return [];
+const checkWinnerForPlayer = (room, playerId) => {
+  const tableCards = room.table
+    .filter(g => g.ownerId === playerId)
+    .reduce((sum, g) => sum + g.cards.length, 0);
+
+  if (tableCards >= 9) {
+    room.winner = playerId;
+    room.winReason = '¡Completó 9 cartas en la mesa!';
+    room.aiThinking = false;
+    room.mustDiscard = false;
+    return true;
+  }
+  return false;
 };
 
-const pickCardToDiscard = (botId, room, botHand) => {
-  if (botHand.length === 1) return botHand.splice(0, 1)[0];
-  
-  const opponentId = Object.keys(room.players).find(id => id !== botId);
-  const opponentMelds = room.table.filter(g => g.ownerId === opponentId).map(g => g.cards);
-  
-  // Encontrar cartas peligrosas (que extiendan los juegos del oponente)
-  const dangerousCards = new Set();
-  
-  opponentMelds.forEach(meld => {
-    // Si es tercia
-    if (meld[0].value === meld[1].value) {
-      dangerousCards.add(`${meld[0].value}`); // Cualquier carta de este valor es peligrosa
-    } else {
-      // Si es corrida
-      const suit = meld[0].suit;
-      const values = meld.map(c => c.value);
-      const minVal = Math.min(...values);
-      const maxVal = Math.max(...values);
-      
-      const neighborsOfMin = getSequenceNeighbors(minVal);
-      const neighborsOfMax = getSequenceNeighbors(maxVal);
-      
-      neighborsOfMin.forEach(v => dangerousCards.add(`${suit}-${v}`));
-      neighborsOfMax.forEach(v => dangerousCards.add(`${suit}-${v}`));
-    }
-  });
+const advanceTurn = (room, actorId, customAction) => {
+  const playerIds = Object.keys(room.players);
+  const nextTurn = playerIds.find(id => id !== actorId) || actorId;
 
-  // Filtrar mano
-  const safeCards = botHand.filter(c => !dangerousCards.has(c.id) && !dangerousCards.has(`${c.value}`));
-  
-  let targetArray = safeCards.length > 0 ? safeCards : botHand;
-  
-  // Escoger aleatorio dentro del target (podría mejorarse para buscar lo que le sirve a la IA, pero esto previene regalar cartas)
-  const discardCard = targetArray[Math.floor(Math.random() * targetArray.length)];
-  const idx = botHand.findIndex(c => c.id === discardCard.id);
-  return botHand.splice(idx, 1)[0];
+  if (room.deck.length === 0 && room.discard.length === 0) {
+    room.winner = 'empate';
+    room.winReason = 'Se agotaron todas las cartas del mazo.';
+    room.aiThinking = false;
+  } else {
+    room.currentTurn = nextTurn;
+    room.hasDrawn = false;
+    room.mustDiscard = false;
+    room.turnNumber = (room.turnNumber || 1) + 1;
+  }
+
+  if (customAction) {
+    room.lastAction = customAction;
+  }
 };
 
 const runAITurn = (roomId) => {
-  const room = rooms[roomId];
-  if (!room || !room.isBotMatch) return;
-  const botId = Object.keys(room.players).find(id => id.startsWith('bot_'));
+  const initialRoom = rooms[roomId];
+  if (!initialRoom || !initialRoom.isBotMatch || initialRoom.winner) return;
+
+  const botId = Object.keys(initialRoom.players).find(id => id.startsWith('bot_'));
   if (!botId) return;
-  
-  const bot = room.players[botId];
 
-  console.log(`AI Turn in room ${roomId}...`);
+  const currentGameId = initialRoom.gameId;
+  const isTurnStillValid = () => {
+    const r = rooms[roomId];
+    return Boolean(r && r.gameId === currentGameId && !r.winner && r.players[botId] && r.currentTurn === botId);
+  };
+
+  const bot = initialRoom.players[botId];
+  const plan = planAITurn(initialRoom, botId);
+  if (!plan) return;
+
+  initialRoom.aiThinking = true;
+  initialRoom.lastAction = {
+    id: Date.now(),
+    type: 'ai',
+    actorId: botId,
+    text: `${bot.name} está pensando su jugada...`
+  };
+  emitRoomState(roomId);
+
+  // Step 1: Draw from deck or announce taking from discard
   setTimeout(() => {
-    let playedFromDiscard = false;
-    let cardToDiscard = null;
+    if (!isTurnStillValid()) return;
+    const room = rooms[roomId];
 
-    // 1. Intentar robar del pozo de descarte primero
-    if (room.discard.length > 0) {
-      const topDiscard = room.discard[room.discard.length - 1];
-      const meldWithDiscard = findBestMeld(bot.hand, topDiscard);
-      
-      if (meldWithDiscard) {
-        // Tomar del pozo
-        room.discard.pop();
-        room.table.push({ ownerId: botId, cards: meldWithDiscard });
-        
-        // Quitar las cartas de la mano que se usaron en el juego (excluyendo la del pozo)
-        const meldIds = meldWithDiscard.map(c => c.id);
-        bot.hand = bot.hand.filter(c => !meldIds.includes(c.id));
-        playedFromDiscard = true;
-        console.log('AI formó juego robando del pozo!', meldWithDiscard);
-        
-        // Descartar una carta
-        if (bot.hand.length > 0) {
-           cardToDiscard = pickCardToDiscard(botId, room, bot.hand);
+    if (plan.usedDiscard && plan.meldAction && plan.meldAction.sourceCard) {
+      const sc = plan.meldAction.sourceCard;
+      room.lastAction = {
+        id: Date.now(),
+        type: 'take',
+        actorId: botId,
+        text: `${bot.name} toma del pozo (${sc.value} de ${sc.suit})`
+      };
+      emitRoomState(roomId);
+    } else if (!plan.usedDiscard && plan.drawnCard && room.deck.length > 0) {
+      const drawn = room.deck.shift();
+      plan.drawnCard = drawn;
+      room.discard.push(drawn);
+      room.lastAction = {
+        id: Date.now(),
+        type: 'draw',
+        actorId: botId,
+        text: `${bot.name} sacó del mazo (${drawn.value} de ${drawn.suit})`
+      };
+      emitRoomState(roomId);
+    }
+
+    // Step 2: Meld or extend if planned
+    setTimeout(() => {
+      if (!isTurnStillValid()) return;
+      const roomAfterDraw = rooms[roomId];
+      const botPlayer = roomAfterDraw.players[botId];
+
+      if (plan.meldAction) {
+        if (plan.meldAction.sourceCard && roomAfterDraw.discard.length > 0) {
+          const top = roomAfterDraw.discard[roomAfterDraw.discard.length - 1];
+          if (top.id === plan.meldAction.sourceCard.id) {
+            roomAfterDraw.discard.pop();
+          }
         }
+
+        const usedIds = new Set(plan.meldAction.cards.map(c => c.id));
+        botPlayer.hand = botPlayer.hand.filter(c => !usedIds.has(c.id));
+
+        if (plan.meldAction.type === 'new') {
+          roomAfterDraw.table.push({
+            ownerId: botId,
+            type: plan.meldAction.meldType,
+            cards: plan.meldAction.cards
+          });
+        } else if (
+          plan.meldAction.type === 'extend' &&
+          roomAfterDraw.table[plan.meldAction.targetTableIdx]
+        ) {
+          roomAfterDraw.table[plan.meldAction.targetTableIdx].cards = plan.meldAction.cards;
+          roomAfterDraw.table[plan.meldAction.targetTableIdx].type = plan.meldAction.meldType;
+        }
+
+        const label = formatMeldLabel(plan.meldAction.meldType, plan.meldAction.cards);
+        roomAfterDraw.lastAction = {
+          id: Date.now(),
+          type: 'meld',
+          actorId: botId,
+          text: `${botPlayer.name} bajó ${label}`
+        };
+
+        if (checkWinnerForPlayer(roomAfterDraw, botId)) {
+          emitRoomState(roomId);
+          return;
+        }
+        emitRoomState(roomId);
       }
-    }
 
-    // 2. Si no pudo usar el pozo, roba del mazo
-    if (!playedFromDiscard && room.deck.length > 0) {
-      const drawnCard = room.deck.shift();
-      const meldWithDeck = findBestMeld(bot.hand, drawnCard);
-      
-      if (meldWithDeck) {
-         room.table.push({ ownerId: botId, cards: meldWithDeck });
-         const meldIds = meldWithDeck.map(c => c.id);
-         bot.hand = bot.hand.filter(c => !meldIds.includes(c.id));
-         console.log('AI formó juego robando del mazo!', meldWithDeck);
-         
-         if (bot.hand.length > 0) {
-           cardToDiscard = pickCardToDiscard(botId, room, bot.hand);
-         }
-      } else {
-         // No le sirvió, la descarta
-         cardToDiscard = drawnCard;
-      }
-    }
+      // Step 3: Discard (if from hand) & return turn to human
+      setTimeout(() => {
+        if (!isTurnStillValid()) return;
+        const roomFinal = rooms[roomId];
+        const botFinal = roomFinal.players[botId];
 
-    if (cardToDiscard) {
-      room.discard.push(cardToDiscard);
-    }
+        let discardActionText = `${botFinal.name} terminó su turno`;
+        if (plan.discardCard) {
+          const idxInHand = botFinal.hand.findIndex(c => c.id === plan.discardCard.id);
+          if (idxInHand !== -1) {
+            const [discarded] = botFinal.hand.splice(idxInHand, 1);
+            roomFinal.discard.push(discarded);
+            discardActionText = `${botFinal.name} descartó ${discarded.value} de ${discarded.suit}`;
+          } else {
+            discardActionText = `${botFinal.name} dejó ${plan.discardCard.value} de ${plan.discardCard.suit} en el pozo`;
+          }
+        }
 
-    // Check Win Condition for Bot
-    const botTableCards = room.table.filter(g => g.ownerId === botId).reduce((sum, g) => sum + g.cards.length, 0);
-    if (botTableCards === 9) {
-      room.winner = botId;
-    } else if (room.deck.length === 0 && room.discard.length === 0) {
-      room.winner = 'empate';
-    }
+        roomFinal.aiThinking = false;
+        if (!plan.meldAction && roomFinal.deck.length === 0) {
+          // If deck is empty and AI couldn't use top discard, check draw
+          if (roomFinal.discard.length === 0) {
+            roomFinal.winner = 'empate';
+            roomFinal.winReason = 'Se agotaron las cartas del mazo.';
+          }
+        }
 
-    const playerIds = Object.keys(room.players);
-    room.currentTurn = playerIds.find(id => id !== botId); // Return turn to human
-    room.hasDrawn = false; // Reset hasDrawn for human
-    io.to(roomId).emit('roomUpdated', room);
-  }, 1500);
+        if (!roomFinal.winner) {
+          advanceTurn(roomFinal, botId, {
+            id: Date.now(),
+            type: plan.meldAction ? 'meld' : 'turn',
+            actorId: botId,
+            text: plan.meldAction ? `${roomFinal.lastAction.text} y cedió turno` : discardActionText
+          });
+        }
+        emitRoomState(roomId);
+      }, 600);
+    }, 700);
+  }, 650);
 };
 
 io.on('connection', (socket) => {
-  socket.on('createRoom', ({ roomId, playerName, isBotMatch }, callback) => {
-    if (rooms[roomId]) return callback({ error: 'Room already exists' });
-    
+  socket.on('createRoom', ({ roomId, playerName, isBotMatch, difficulty = 'medium', gameMode = 'classic' }, callback) => {
+    if (!roomId || rooms[roomId]) {
+      return callback?.({ success: false, error: 'La sala ya existe o es inválida' });
+    }
+
+    const diffCfg = getDifficultyConfig(difficulty);
+    const normalizedMode = gameMode === 'sandbox' ? 'sandbox' : 'classic';
+
     rooms[roomId] = {
       id: roomId,
-      isBotMatch: !!isBotMatch,
+      isBotMatch: Boolean(isBotMatch),
+      difficulty: diffCfg.id,
+      gameMode: normalizedMode,
+      stake: isBotMatch ? diffCfg.stake : 50,
+      reward: isBotMatch ? diffCfg.reward : 100,
+      xpWin: isBotMatch ? diffCfg.xpWin : 80,
+      xpLoss: isBotMatch ? diffCfg.xpLoss : 25,
       players: {},
       deck: [],
       discard: [],
       table: [],
       currentTurn: null,
       hasDrawn: false,
+      mustDiscard: false,
       winner: null,
+      winReason: null,
       phase: 'lobby',
-      exchangeSelections: {}
+      exchangeSelections: {},
+      lastAction: null,
+      aiThinking: false,
+      turnNumber: 1,
+      gameId: null
     };
-    
+
     socket.join(roomId);
-    rooms[roomId].players[socket.id] = { id: socket.id, name: playerName || 'Player 1', hand: [] };
-    
+    rooms[roomId].players[socket.id] = {
+      id: socket.id,
+      name: playerName || 'Jugador 1',
+      isBot: false,
+      hand: []
+    };
+
     if (isBotMatch) {
-      rooms[roomId].players['bot_1'] = { id: 'bot_1', name: 'Máquina (Difícil)', hand: [] };
+      rooms[roomId].players['bot_1'] = {
+        id: 'bot_1',
+        name: diffCfg.botName,
+        isBot: true,
+        hand: []
+      };
     }
-    
-    callback({ success: true, room: rooms[roomId] });
+
+    callback?.({ success: true, room: sanitizeRoomForPlayer(rooms[roomId], socket.id) });
   });
 
   socket.on('joinRoom', ({ roomId, playerName }, callback) => {
     const room = rooms[roomId];
     if (room && Object.keys(room.players).length < 2 && !room.isBotMatch) {
-      room.players[socket.id] = { id: socket.id, name: playerName, hand: [] };
+      room.players[socket.id] = {
+        id: socket.id,
+        name: playerName || 'Jugador 2',
+        isBot: false,
+        hand: []
+      };
       socket.join(roomId);
-      callback({ success: true, room });
-      io.to(roomId).emit('roomUpdated', room);
-      console.log(`User ${socket.id} joined room ${roomId}`);
+      callback?.({ success: true, room: sanitizeRoomForPlayer(room, socket.id) });
+      emitRoomState(roomId);
     } else {
-      callback({ success: false, error: 'Sala llena o no encontrada' });
+      callback?.({ success: false, error: 'Sala llena o no encontrada' });
     }
   });
 
   socket.on('leaveRoom', ({ roomId }) => {
     const room = rooms[roomId];
-    if (room) {
-      delete room.players[socket.id];
-      socket.leave(roomId);
-      
-      // Si la sala queda vacía, borrarla
-      if (Object.keys(room.players).length === 0) {
-        delete rooms[roomId];
-        console.log(`Room ${roomId} deleted because it's empty.`);
-      } else {
-        // Notificar al otro jugador que ganaste por abandono (o resetear sala)
-        room.winner = Object.keys(room.players)[0]; // El que queda gana
-        io.to(roomId).emit('roomUpdated', room);
-      }
+    if (!room) return;
+
+    delete room.players[socket.id];
+    socket.leave(roomId);
+
+    const remainingIds = Object.keys(room.players);
+    if (remainingIds.length === 0 || (remainingIds.length === 1 && room.isBotMatch)) {
+      delete rooms[roomId];
+    } else {
+      room.winner = remainingIds[0];
+      room.winReason = 'Tu oponente abandonó la sala.';
+      room.aiThinking = false;
+      emitRoomState(roomId);
     }
   });
 
   socket.on('dealCards', ({ roomId }) => {
     const room = rooms[roomId];
     if (!room) return;
-    if (Object.keys(room.players).length < 2 && !room.isBotMatch) {
-      return;
-    }
+    if (Object.keys(room.players).length < 2 && !room.isBotMatch) return;
 
     room.deck = generateDeck();
     room.discard = [];
     room.table = [];
-    room.currentTurn = Object.keys(room.players)[0]; // Host starts
+    room.currentTurn = Object.keys(room.players).find(id => !id.startsWith('bot_')) || Object.keys(room.players)[0];
     room.winner = null;
+    room.winReason = null;
     room.hasDrawn = false;
+    room.mustDiscard = false;
+    room.aiThinking = false;
+    room.turnNumber = 1;
     room.phase = 'exchange';
     room.exchangeSelections = {};
     room.gameId = Date.now();
+    room.lastAction = {
+      id: Date.now(),
+      type: 'deal',
+      text: 'Cartas repartidas — Elige 1 carta para intercambiar'
+    };
 
-    for (const playerId in room.players) {
+    for (const playerId of Object.keys(room.players)) {
       room.players[playerId].hand = [];
       for (let i = 0; i < 8; i++) {
         room.players[playerId].hand.push(room.deck.shift());
       }
     }
-    
-    // Si es vs IA, la IA escoge una carta aleatoria de su mano inmediatamente
+
     if (room.isBotMatch) {
       const botId = Object.keys(room.players).find(id => id.startsWith('bot_'));
-      const botHand = room.players[botId].hand;
-      room.exchangeSelections[botId] = botHand[Math.floor(Math.random() * botHand.length)].id;
+      if (botId) {
+        const chosen = chooseExchangeCard(room.players[botId].hand, room.difficulty);
+        if (chosen) {
+          room.exchangeSelections[botId] = chosen.id;
+        }
+      }
     }
 
-    io.to(roomId).emit('roomUpdated', room);
+    emitRoomState(roomId);
   });
 
   socket.on('selectExchangeCard', ({ roomId, cardId }) => {
     const room = rooms[roomId];
     if (!room || room.phase !== 'exchange') return;
+    const player = room.players[socket.id];
+    if (!player || !player.hand.some(c => c.id === cardId)) return;
 
     room.exchangeSelections[socket.id] = cardId;
 
-    // Si ambos ya seleccionaron
     if (Object.keys(room.exchangeSelections).length === 2) {
       const pIds = Object.keys(room.players);
       const id1 = pIds[0];
       const id2 = pIds[1];
-      
-      const cardId1 = room.exchangeSelections[id1];
-      const cardId2 = room.exchangeSelections[id2];
 
       const p1Hand = room.players[id1].hand;
       const p2Hand = room.players[id2].hand;
 
-      const idx1 = p1Hand.findIndex(c => c.id === cardId1);
-      const idx2 = p2Hand.findIndex(c => c.id === cardId2);
+      const idx1 = p1Hand.findIndex(c => c.id === room.exchangeSelections[id1]);
+      const idx2 = p2Hand.findIndex(c => c.id === room.exchangeSelections[id2]);
 
       if (idx1 !== -1 && idx2 !== -1) {
-        // Intercambiar las cartas
         const c1 = p1Hand.splice(idx1, 1)[0];
         const c2 = p2Hand.splice(idx2, 1)[0];
         p1Hand.push(c2);
@@ -335,31 +440,370 @@ io.on('connection', (socket) => {
 
       room.phase = 'playing';
       room.exchangeSelections = {};
+      room.lastAction = {
+        id: Date.now(),
+        type: 'phase',
+        text: '¡Intercambio listo! Roba del mazo o baja tu juego'
+      };
     }
 
-    io.to(roomId).emit('roomUpdated', room);
+    emitRoomState(roomId);
+  });
+
+  socket.on('drawFromDeck', ({ roomId }, callback) => {
+    const room = rooms[roomId];
+    if (!room || room.phase !== 'playing' || room.winner) {
+      return callback?.({ success: false, error: 'La partida no está activa.' });
+    }
+    if (room.currentTurn !== socket.id) {
+      return callback?.({ success: false, error: '¡Espera tu turno!' });
+    }
+    if (room.mustDiscard) {
+      return callback?.({ success: false, error: 'Primero descarta una carta para cerrar tu jugada.' });
+    }
+    if (room.hasDrawn) {
+      return callback?.({ success: false, error: 'Ya robaste una carta en este turno.' });
+    }
+    if (room.deck.length === 0) {
+      return callback?.({ success: false, error: 'El mazo está vacío.' });
+    }
+
+    const drawn = room.deck.shift();
+    room.discard.push(drawn);
+    room.hasDrawn = true;
+
+    const actorName = room.players[socket.id]?.name || 'Jugador';
+    room.lastAction = {
+      id: Date.now(),
+      type: 'draw',
+      actorId: socket.id,
+      text: `${actorName} sacó ${drawn.value} de ${drawn.suit}`
+    };
+
+    emitRoomState(roomId);
+    callback?.({ success: true, card: drawn });
+  });
+
+  socket.on('submitMeld', ({ roomId, cardIds = [], includeTopDiscard = false }, callback) => {
+    const room = rooms[roomId];
+    if (!room || room.phase !== 'playing' || room.winner) {
+      return callback?.({ success: false, error: 'La partida no está activa.' });
+    }
+    if (room.currentTurn !== socket.id && room.gameMode === 'classic') {
+      return callback?.({ success: false, error: '¡Espera tu turno!' });
+    }
+    if (room.mustDiscard) {
+      return callback?.({ success: false, error: 'Ya bajaste cartas en esta jugada; descarta una carta.' });
+    }
+
+    const player = room.players[socket.id];
+    if (!player) return callback?.({ success: false, error: 'Jugador no encontrado.' });
+
+    const uniqueIds = [...new Set(cardIds)];
+    const handCards = uniqueIds
+      .map(id => player.hand.find(c => c.id === id))
+      .filter(Boolean);
+
+    if (handCards.length !== uniqueIds.length) {
+      return callback?.({ success: false, error: 'Alguna carta seleccionada no está en tu mano.' });
+    }
+
+    const topDiscard = includeTopDiscard && room.discard.length > 0
+      ? room.discard[room.discard.length - 1]
+      : null;
+
+    if (includeTopDiscard && !topDiscard) {
+      return callback?.({ success: false, error: 'No hay carta en el pozo.' });
+    }
+
+    const combinedCards = topDiscard ? [...handCards, topDiscard] : handCards;
+    if (combinedCards.length === 0) {
+      return callback?.({ success: false, error: 'Selecciona cartas para bajar.' });
+    }
+
+    let meldType = 'custom';
+    let sortedCards = combinedCards;
+
+    if (room.gameMode === 'classic') {
+      const check = isValidMeld(combinedCards);
+      if (!check.valid) {
+        return callback?.({
+          success: false,
+          error: 'En modo Clásico necesitas una Tercia (3-4 del mismo valor) o Corrida (3+ consecutivas del mismo palo).'
+        });
+      }
+      meldType = check.type;
+      sortedCards = check.sortedCards;
+    }
+
+    // Apply meld
+    const usedHandIds = new Set(handCards.map(c => c.id));
+    player.hand = player.hand.filter(c => !usedHandIds.has(c.id));
+    if (topDiscard) {
+      room.discard.pop();
+    }
+
+    room.table.push({
+      ownerId: socket.id,
+      type: meldType,
+      cards: sortedCards
+    });
+
+    const label = formatMeldLabel(meldType, sortedCards);
+    room.lastAction = {
+      id: Date.now(),
+      type: 'meld',
+      actorId: socket.id,
+      text: `${player.name} bajó ${label}`
+    };
+
+    const won = checkWinnerForPlayer(room, socket.id);
+    if (!won && topDiscard && player.hand.length > 0) {
+      room.mustDiscard = true;
+    }
+
+    emitRoomState(roomId);
+    callback?.({ success: true, meldType });
+  });
+
+  socket.on('extendMeld', ({ roomId, cardId, fromZone = 'hand', targetTableIdx }, callback) => {
+    const room = rooms[roomId];
+    if (!room || room.phase !== 'playing' || room.winner) {
+      return callback?.({ success: false, error: 'La partida no está activa.' });
+    }
+    if (room.currentTurn !== socket.id && room.gameMode === 'classic') {
+      return callback?.({ success: false, error: '¡Espera tu turno!' });
+    }
+    if (room.mustDiscard) {
+      return callback?.({ success: false, error: 'Descarta una carta para cerrar tu jugada.' });
+    }
+
+    const player = room.players[socket.id];
+    const group = room.table[targetTableIdx];
+    if (!player || !group) {
+      return callback?.({ success: false, error: 'Grupo no encontrado en la mesa.' });
+    }
+    if (room.gameMode === 'classic' && group.ownerId !== socket.id) {
+      return callback?.({ success: false, error: 'Solo puedes extender tus propios juegos.' });
+    }
+
+    let card = null;
+    if (fromZone === 'hand') {
+      card = player.hand.find(c => c.id === cardId);
+    } else if (fromZone === 'discard' && room.discard.length > 0) {
+      const top = room.discard[room.discard.length - 1];
+      if (!cardId || top.id === cardId) card = top;
+    }
+
+    if (!card) {
+      return callback?.({ success: false, error: 'Carta no disponible.' });
+    }
+
+    let nextCards = [...group.cards, card];
+    let nextType = group.type || 'custom';
+
+    if (room.gameMode === 'classic') {
+      const check = canExtendMeld(group.cards, card);
+      if (!check.valid) {
+        return callback?.({ success: false, error: 'Esa carta no encaja en este juego.' });
+      }
+      nextCards = check.sortedCards;
+      nextType = check.type;
+    }
+
+    if (fromZone === 'hand') {
+      player.hand = player.hand.filter(c => c.id !== card.id);
+    } else {
+      room.discard.pop();
+    }
+
+    group.cards = nextCards;
+    group.type = nextType;
+
+    room.lastAction = {
+      id: Date.now(),
+      type: 'meld',
+      actorId: socket.id,
+      text: `${player.name} extendió su juego con ${card.value} de ${card.suit}`
+    };
+
+    const won = checkWinnerForPlayer(room, socket.id);
+    if (!won && fromZone === 'discard' && player.hand.length > 0) {
+      room.mustDiscard = true;
+    }
+
+    emitRoomState(roomId);
+    callback?.({ success: true });
+  });
+
+  socket.on('discardCard', ({ roomId, cardId }, callback) => {
+    const room = rooms[roomId];
+    if (!room || room.phase !== 'playing' || room.winner) {
+      return callback?.({ success: false, error: 'La partida no está activa.' });
+    }
+    if (room.currentTurn !== socket.id && room.gameMode === 'classic') {
+      return callback?.({ success: false, error: '¡Espera tu turno!' });
+    }
+    if (room.gameMode === 'classic' && !room.mustDiscard) {
+      return callback?.({
+        success: false,
+        error: 'En modo Clásico solo descartas tras bajar con el pozo o mazo. Usa "Pasar Turno" si no bajaste.'
+      });
+    }
+
+    const player = room.players[socket.id];
+    const idx = player?.hand.findIndex(c => c.id === cardId) ?? -1;
+    if (idx === -1) {
+      return callback?.({ success: false, error: 'Carta no encontrada en tu mano.' });
+    }
+
+    const [discarded] = player.hand.splice(idx, 1);
+    room.discard.push(discarded);
+
+    advanceTurn(room, socket.id, {
+      id: Date.now(),
+      type: 'discard',
+      actorId: socket.id,
+      text: `${player.name} descartó ${discarded.value} de ${discarded.suit}`
+    });
+
+    emitRoomState(roomId);
+    callback?.({ success: true });
+
+    if (room.isBotMatch && room.currentTurn !== socket.id && !room.winner) {
+      runAITurn(roomId);
+    }
   });
 
   socket.on('moveCard', ({ roomId, cardId, fromZone, toZone }) => {
     const room = rooms[roomId];
-    if (!room || room.phase !== 'playing') return;
+    if (!room || room.phase !== 'playing' || room.winner) return;
 
+    const player = room.players[socket.id];
+    if (!player) return;
+
+    if (room.gameMode === 'classic' && room.currentTurn !== socket.id) {
+      socket.emit('actionError', { message: '¡Espera tu turno!' });
+      return;
+    }
+
+    // In Classic mode, validate deck draw and prevent partial/invalid melds
+    if (room.gameMode === 'classic') {
+      if ((fromZone === 'deck' || fromZone === 'discard') && toZone === 'hand') {
+        socket.emit('actionError', {
+          message: 'Regla de Conquián: las cartas robadas no van a tu mano; bájalas en la mesa o déjalas en el pozo.'
+        });
+        return;
+      }
+      if (fromZone === 'deck' && toZone === 'discard') {
+        if (room.mustDiscard) {
+          socket.emit('actionError', { message: 'Primero descarta una carta de tu mano.' });
+          return;
+        }
+        if (room.hasDrawn) {
+          socket.emit('actionError', { message: 'Ya robaste una carta en este turno.' });
+          return;
+        }
+        if (room.deck.length === 0) return;
+        const drawn = room.deck.shift();
+        room.discard.push(drawn);
+        room.hasDrawn = true;
+        room.lastAction = {
+          id: Date.now(),
+          type: 'draw',
+          actorId: socket.id,
+          text: `${player.name} sacó ${drawn.value} de ${drawn.suit}`
+        };
+        emitRoomState(roomId);
+        return;
+      }
+      if (toZone === 'table-new') {
+        socket.emit('actionError', {
+          message: 'En modo Clásico selecciona 3 o más cartas válidas y pulsa "Bajar Juego".'
+        });
+        return;
+      }
+      if (toZone.startsWith('table-')) {
+        const idx = parseInt(toZone.split('-')[1], 10);
+        const group = room.table[idx];
+        if (!group) return;
+        if (group.ownerId !== socket.id) {
+          socket.emit('actionError', { message: 'Solo puedes añadir cartas a tus propios juegos.' });
+          return;
+        }
+        let dragCard = null;
+        if (fromZone === 'hand') dragCard = player.hand.find(c => c.id === cardId);
+        if (fromZone === 'discard' && room.discard.length > 0) {
+          const top = room.discard[room.discard.length - 1];
+          if (top.id === cardId) dragCard = top;
+        }
+        if (!dragCard) return;
+
+        const check = canExtendMeld(group.cards, dragCard);
+        if (!check.valid) {
+          socket.emit('actionError', { message: 'Esa carta no forma Tercia ni Corrida con ese grupo.' });
+          return;
+        }
+        if (fromZone === 'hand') {
+          player.hand = player.hand.filter(c => c.id !== dragCard.id);
+        } else {
+          room.discard.pop();
+        }
+        group.cards = check.sortedCards;
+        group.type = check.type;
+        room.lastAction = {
+          id: Date.now(),
+          type: 'meld',
+          actorId: socket.id,
+          text: `${player.name} extendió su juego con ${dragCard.value} de ${dragCard.suit}`
+        };
+        const won = checkWinnerForPlayer(room, socket.id);
+        if (!won && fromZone === 'discard' && player.hand.length > 0) {
+          room.mustDiscard = true;
+        }
+        emitRoomState(roomId);
+        return;
+      }
+      if (fromZone === 'hand' && toZone === 'discard') {
+        if (!room.mustDiscard) {
+          socket.emit('actionError', {
+            message: 'En modo Clásico usa "Pasar Turno" si no bajaste cartas; solo descartas tras bajar con pozo/mazo.'
+          });
+          return;
+        }
+        const idx = player.hand.findIndex(c => c.id === cardId);
+        if (idx === -1) return;
+        const [discarded] = player.hand.splice(idx, 1);
+        room.discard.push(discarded);
+        advanceTurn(room, socket.id, {
+          id: Date.now(),
+          type: 'discard',
+          actorId: socket.id,
+          text: `${player.name} descartó ${discarded.value} de ${discarded.suit}`
+        });
+        emitRoomState(roomId);
+        if (room.isBotMatch && room.currentTurn !== socket.id && !room.winner) {
+          runAITurn(roomId);
+        }
+        return;
+      }
+      return;
+    }
+
+    // Sandbox mode: free movement
     let card = null;
-
     if (fromZone === 'deck') {
-      card = room.deck.find(c => c.id === cardId);
-      room.deck = room.deck.filter(c => c.id !== cardId);
+      if (room.hasDrawn && toZone === 'discard') return;
+      card = room.deck.shift();
+      if (toZone === 'discard' && card) room.hasDrawn = true;
     } else if (fromZone === 'discard') {
       card = room.discard.find(c => c.id === cardId);
       room.discard = room.discard.filter(c => c.id !== cardId);
     } else if (fromZone === 'hand') {
-      const player = room.players[socket.id];
-      if (player) {
-        card = player.hand.find(c => c.id === cardId);
-        player.hand = player.hand.filter(c => c.id !== cardId);
-      }
+      card = player.hand.find(c => c.id === cardId);
+      player.hand = player.hand.filter(c => c.id !== cardId);
     } else if (fromZone.startsWith('table-')) {
-      const idx = parseInt(fromZone.split('-')[1]);
+      const idx = parseInt(fromZone.split('-')[1], 10);
       if (room.table[idx]) {
         card = room.table[idx].cards.find(c => c.id === cardId);
         room.table[idx].cards = room.table[idx].cards.filter(c => c.id !== cardId);
@@ -369,86 +813,88 @@ io.on('connection', (socket) => {
 
     if (!card) return;
 
-    // Prevent drawing more than once per turn
-    if (fromZone === 'deck' && toZone === 'discard') {
-      if (room.hasDrawn) return; // Ya robó!
-      room.hasDrawn = true;
-    }
-
     if (toZone === 'deck') {
       room.deck.unshift(card);
     } else if (toZone === 'discard') {
       room.discard.push(card);
     } else if (toZone === 'hand') {
-      const targetPlayer = room.players[socket.id];
-      if (targetPlayer) targetPlayer.hand.push(card);
+      player.hand.push(card);
     } else if (toZone === 'table-new') {
-      room.table.push({ ownerId: socket.id, cards: [card] });
+      room.table.push({ ownerId: socket.id, type: 'custom', cards: [card] });
     } else if (toZone.startsWith('table-')) {
-      const idx = parseInt(toZone.split('-')[1]);
+      const idx = parseInt(toZone.split('-')[1], 10);
       if (!isNaN(idx) && room.table[idx]) {
         room.table[idx].cards.push(card);
       }
     }
 
-    // Check Win Condition
-    let winnerId = null;
-    const myTableCards = room.table.filter(g => g.ownerId === socket.id).reduce((sum, g) => sum + g.cards.length, 0);
-    if (myTableCards === 9) {
-      winnerId = socket.id;
-    }
+    const won = checkWinnerForPlayer(room, socket.id);
 
-    // Change turn if human discarded
-    if (toZone === 'discard' && fromZone === 'hand') {
-      const playerIds = Object.keys(room.players);
-      room.currentTurn = playerIds.find(id => id !== socket.id);
-      room.hasDrawn = false;
-    }
-
-    if (winnerId) {
-      room.winner = winnerId;
-    } else if (room.deck.length === 0 && room.discard.length === 0) {
+    if (!won && toZone === 'discard' && fromZone === 'hand') {
+      advanceTurn(room, socket.id, {
+        id: Date.now(),
+        type: 'discard',
+        actorId: socket.id,
+        text: `${player.name} descartó ${card.value} de ${card.suit}`
+      });
+    } else if (!won && room.deck.length === 0 && room.discard.length === 0) {
       room.winner = 'empate';
+      room.winReason = 'Se agotaron las cartas del mazo.';
     }
 
-    io.to(roomId).emit('roomUpdated', room);
+    emitRoomState(roomId);
 
-    // Trigger AI if it's AI's turn now
     if (room.isBotMatch && room.currentTurn !== socket.id && !room.winner) {
       runAITurn(roomId);
     }
   });
 
-  socket.on('passTurn', ({ roomId }) => {
+  socket.on('passTurn', ({ roomId }, callback) => {
     const room = rooms[roomId];
-    if (!room) return;
-    
-    // Only pass if it's your turn
-    if (room.currentTurn !== socket.id) return;
-    
-    const playerIds = Object.keys(room.players);
-    room.currentTurn = playerIds.find(id => id !== socket.id);
-    room.hasDrawn = false;
-    
-    io.to(roomId).emit('roomUpdated', room);
+    if (!room || room.phase !== 'playing' || room.winner) return;
+    if (room.currentTurn !== socket.id) {
+      return callback?.({ success: false, error: 'No es tu turno.' });
+    }
+    if (room.gameMode === 'classic' && room.mustDiscard) {
+      return callback?.({ success: false, error: 'Debes descartar una carta de tu mano antes de terminar el turno.' });
+    }
 
-    if (room.isBotMatch) {
+    const player = room.players[socket.id];
+    if (room.deck.length === 0 && !room.hasDrawn) {
+      room.winner = 'empate';
+      room.winReason = 'Se agotaron las cartas del mazo.';
+      emitRoomState(roomId);
+      return callback?.({ success: true });
+    }
+
+    advanceTurn(room, socket.id, {
+      id: Date.now(),
+      type: 'turn',
+      actorId: socket.id,
+      text: `${player?.name || 'Jugador'} pasó el turno`
+    });
+
+    emitRoomState(roomId);
+    callback?.({ success: true });
+
+    if (room.isBotMatch && !room.winner) {
       runAITurn(roomId);
     }
   });
 
   socket.on('disconnect', () => {
-    for (const roomId in rooms) {
+    for (const roomId of Object.keys(rooms)) {
       const room = rooms[roomId];
       if (room.players[socket.id]) {
         delete room.players[socket.id];
-        if (Object.keys(room.players).length === 0 || (Object.keys(room.players).length === 1 && room.isBotMatch)) {
+        const remainingIds = Object.keys(room.players);
+        if (remainingIds.length === 0 || (remainingIds.length === 1 && room.isBotMatch)) {
           delete rooms[roomId];
-          console.log(`Room ${roomId} deleted because it's empty.`);
         } else {
-          // Si el jugador se desconectó a media partida, el oponente gana
-          room.winner = Object.keys(room.players)[0];
-          socket.to(roomId).emit('roomUpdated', room);
+          room.winner = remainingIds[0];
+          room.winReason = 'El oponente se desconectó.';
+          room.aiThinking = false;
+          emitRoomState(roomId);
         }
       }
     }
