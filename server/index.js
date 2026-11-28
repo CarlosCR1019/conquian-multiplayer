@@ -28,6 +28,11 @@ const {
   listOpenRooms,
   registerMultiGameHandlers
 } = require('./multiGameRooms');
+const {
+  getReconnectGraceMs,
+  migrateRoomPlayerSeat,
+  removeRoomPlayerSeat
+} = require('./roomSessionHelpers');
 
 const app = express();
 app.use(cors());
@@ -37,11 +42,12 @@ app.use(express.static(path.join(__dirname, '../client/dist')));
 
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: { origin: '*', methods: ['GET', 'POST'] }
+  cors: { origin: '*', methods: ['GET', 'POST'] },
+  pingInterval: 20000,
+  pingTimeout: 45000
 });
 
 const PORT = process.env.PORT || 3001;
-const RECONNECT_GRACE_MS = 45000;
 const ALLOWED_REACTIONS = new Set(['🔥', '😮', '👏', '😂', '😅', '👑']);
 const BOT_ROSTER = {
   easy: ['Bot Novato', 'Bot Luna', 'Bot Mateo'],
@@ -928,8 +934,51 @@ io.on('connection', (socket) => {
     callback?.({ success: true, room: sanitizeRoomForPlayer(rooms[roomId], socket.id) });
   });
 
+  const reclaimSeatForSocket = (roomId, room, oldSocketId, player, { silentIfAlreadyConnected = false } = {}) => {
+    if (player?.token && room.disconnectTimers?.[player.token]) {
+      clearTimeout(room.disconnectTimers[player.token]);
+      delete room.disconnectTimers[player.token];
+    }
+
+    const wasOfflineOrMigrated = Boolean(player?.disconnected || oldSocketId !== socket.id);
+    migrateRoomPlayerSeat(room, oldSocketId, socket.id, migratePartyPlayerId);
+    socket.join(roomId);
+
+    if (wasOfflineOrMigrated || !silentIfAlreadyConnected) {
+      if (room.phase !== 'lobby' && !room.winner) {
+        room.lastAction = {
+          id: Date.now(),
+          type: 'info',
+          actorId: socket.id,
+          text: `${player.name} se reconectó a la mesa`
+        };
+      }
+      logEvent('rejoin_success', { roomId, gameType: room.gameType, isBotMatch: room.isBotMatch });
+    }
+
+    emitRoomState(roomId);
+    broadcastRoomsList();
+
+    if ((room.isBotMatch || room.hasBots) && !room.winner && room.phase === 'playing' && room.currentTurn?.startsWith('bot_') && !room.aiThinking) {
+      if (room.gameType === 'escoba') {
+        runEscobaAITurn(roomId);
+      } else if (room.gameType === 'conquian') {
+        runAITurn(roomId);
+      }
+    }
+  };
+
   socket.on('joinRoom', ({ roomId, playerName, playerToken }, callback) => {
     const room = rooms[roomId];
+    if (room && playerToken) {
+      const existingEntry = Object.entries(room.players).find(([, p]) => !p.isBot && p.token === playerToken);
+      if (existingEntry) {
+        const [oldSocketId, existingPlayer] = existingEntry;
+        reclaimSeatForSocket(roomId, room, oldSocketId, existingPlayer, { silentIfAlreadyConnected: true });
+        callback?.({ success: true, room: sanitizeRoomForPlayer(room, socket.id), rejoined: true });
+        return;
+      }
+    }
     if (room && Object.keys(room.players).length < (room.maxPlayers || 2) && !room.isBotMatch && room.phase === 'lobby') {
       const nextSeat = Object.keys(room.players).length + 1;
       room.players[socket.id] = {
@@ -971,52 +1020,8 @@ io.on('connection', (socket) => {
     }
 
     const [oldSocketId, player] = entry;
-    if (room.disconnectTimers?.[playerToken]) {
-      clearTimeout(room.disconnectTimers[playerToken]);
-      delete room.disconnectTimers[playerToken];
-    }
-
-    if (oldSocketId !== socket.id) {
-      delete room.players[oldSocketId];
-      room.players[socket.id] = {
-        ...player,
-        id: socket.id,
-        disconnected: false
-      };
-
-      for (const group of room.table || []) {
-        if (group.ownerId === oldSocketId) group.ownerId = socket.id;
-      }
-      if (room.currentTurn === oldSocketId) room.currentTurn = socket.id;
-      if (room.winner === oldSocketId) room.winner = socket.id;
-      if (room.lastCapturerId === oldSocketId) room.lastCapturerId = socket.id;
-      if (room.exchangeSelections && Object.prototype.hasOwnProperty.call(room.exchangeSelections, oldSocketId)) {
-        room.exchangeSelections[socket.id] = room.exchangeSelections[oldSocketId];
-        delete room.exchangeSelections[oldSocketId];
-      }
-      migratePartyPlayerId(room, oldSocketId, socket.id);
-    } else {
-      player.disconnected = false;
-    }
-
-    socket.join(roomId);
-    room.lastAction = {
-      id: Date.now(),
-      type: 'info',
-      actorId: socket.id,
-      text: `${player.name} se reconectó a la mesa`
-    };
-    logEvent('rejoin_success', { roomId, gameType: room.gameType, isBotMatch: room.isBotMatch });
+    reclaimSeatForSocket(roomId, room, oldSocketId, player, { silentIfAlreadyConnected: true });
     callback?.({ success: true, room: sanitizeRoomForPlayer(room, socket.id) });
-    emitRoomState(roomId);
-
-    if ((room.isBotMatch || room.hasBots) && !room.winner && room.phase === 'playing' && room.currentTurn?.startsWith('bot_') && !room.aiThinking) {
-      if (room.gameType === 'escoba') {
-        runEscobaAITurn(roomId);
-      } else if (room.gameType === 'conquian') {
-        runAITurn(roomId);
-      }
-    }
   });
 
   socket.on('leaveRoom', ({ roomId }) => {
@@ -1029,29 +1034,30 @@ io.on('connection', (socket) => {
       delete room.disconnectTimers[leavingPlayer.token];
     }
 
-    delete room.players[socket.id];
     socket.leave(roomId);
+    const leaveResult = removeRoomPlayerSeat(room, socket.id, 'Tu oponente abandonó la sala.');
+    if (!leaveResult.removed) return;
 
-    const remainingHumans = Object.values(room.players).filter(p => !p.isBot);
-    if (remainingHumans.length === 0) {
+    if (leaveResult.shouldCloseRoom) {
       clearRoomDisconnectTimers(room);
       cleanupPartyRoomTimers(room);
       delete rooms[roomId];
       logEvent('room_closed', { roomId, reason: 'leave' });
       broadcastRoomsList();
     } else {
-      clearRoomDisconnectTimers(room);
-      if (room.hostId === socket.id) {
-        room.hostId = remainingHumans[0].id;
-      }
-      if (room.phase !== 'lobby' && !room.winner && remainingHumans.length === 1 && !room.isBotMatch && !room.hasBots) {
+      if (leaveResult.matchEnded) {
         cleanupPartyRoomTimers(room);
-        room.winner = remainingHumans[0].id;
-        room.winReason = 'Tu oponente abandonó la sala.';
-        room.aiThinking = false;
       }
       emitRoomState(roomId);
       broadcastRoomsList();
+
+      if ((room.isBotMatch || room.hasBots) && !room.winner && room.phase === 'playing' && room.currentTurn?.startsWith('bot_') && !room.aiThinking) {
+        if (room.gameType === 'escoba') {
+          runEscobaAITurn(roomId);
+        } else if (room.gameType === 'conquian') {
+          runAITurn(roomId);
+        }
+      }
     }
   });
 
@@ -1698,39 +1704,28 @@ io.on('connection', (socket) => {
       const player = room.players[socket.id];
       if (!player) continue;
 
-      if (room.phase === 'lobby' || room.winner) {
-        delete room.players[socket.id];
-        const remainingHumans = Object.values(room.players).filter(p => !p.isBot);
-        if (remainingHumans.length === 0) {
-          clearRoomDisconnectTimers(room);
-          cleanupPartyRoomTimers(room);
-          delete rooms[roomId];
-          logEvent('room_closed', { roomId, reason: 'disconnect_idle' });
-        } else {
-          if (room.hostId === socket.id) {
-            room.hostId = remainingHumans[0].id;
-          }
-          if (remainingHumans.length === 1 && !room.isBotMatch && !room.hasBots && !room.winner && room.phase !== 'lobby') {
-            room.winner = remainingHumans[0].id;
-            room.winReason = 'El oponente se desconectó.';
-          }
-          room.aiThinking = false;
-          emitRoomState(roomId);
-        }
-        broadcastRoomsList();
-        continue;
+      player.disconnected = true;
+      const graceMs = getReconnectGraceMs(room);
+      const graceText = graceMs >= 60000 ? `${Math.round(graceMs / 60000)} min` : `${Math.round(graceMs / 1000)}s`;
+      const token = player.token;
+
+      if (room.phase !== 'lobby' && !room.winner) {
+        room.lastAction = {
+          id: Date.now(),
+          type: 'info',
+          text: `${player.name} se desconectó — esperando reconexión (${graceText})...`
+        };
       }
 
-      // Active match: grace period for seamless reconnect
-      player.disconnected = true;
-      const token = player.token;
-      room.lastAction = {
-        id: Date.now(),
-        type: 'info',
-        text: `${player.name} se desconectó — esperando reconexión (45s)...`
-      };
-      logEvent('player_disconnected', { roomId, playerName: player.name, isBotMatch: room.isBotMatch });
+      logEvent('player_disconnected', {
+        roomId,
+        playerName: player.name,
+        phase: room.phase,
+        graceMs,
+        isBotMatch: room.isBotMatch
+      });
       emitRoomState(roomId);
+      broadcastRoomsList();
 
       if (room.disconnectTimers[token]) {
         clearTimeout(room.disconnectTimers[token]);
@@ -1743,28 +1738,37 @@ io.on('connection', (socket) => {
         const stillDisconnected = latestRoom.players[disconnectedId];
         if (!stillDisconnected || !stillDisconnected.disconnected) return;
 
-        delete latestRoom.players[disconnectedId];
         delete latestRoom.disconnectTimers[token];
-        const remainingHumans = Object.values(latestRoom.players).filter(p => !p.isBot);
-        if (remainingHumans.length === 0) {
+        const expireResult = removeRoomPlayerSeat(
+          latestRoom,
+          disconnectedId,
+          `${stillDisconnected.name} no regresó a tiempo.`
+        );
+        if (!expireResult.removed) return;
+
+        if (expireResult.shouldCloseRoom) {
           clearRoomDisconnectTimers(latestRoom);
           cleanupPartyRoomTimers(latestRoom);
           delete rooms[roomId];
           logEvent('room_expired', { roomId, reason: 'reconnect_timeout' });
           broadcastRoomsList();
         } else {
-          if (latestRoom.hostId === disconnectedId) {
-            latestRoom.hostId = remainingHumans[0].id;
-          }
-          if (!latestRoom.winner && remainingHumans.length === 1 && !latestRoom.isBotMatch && !latestRoom.hasBots) {
+          if (expireResult.matchEnded) {
             cleanupPartyRoomTimers(latestRoom);
-            latestRoom.winner = remainingHumans[0].id;
-            latestRoom.winReason = `${stillDisconnected.name} no regresó a tiempo.`;
           }
           latestRoom.aiThinking = false;
           emitRoomState(roomId);
+          broadcastRoomsList();
+
+          if ((latestRoom.isBotMatch || latestRoom.hasBots) && !latestRoom.winner && latestRoom.phase === 'playing' && latestRoom.currentTurn?.startsWith('bot_') && !latestRoom.aiThinking) {
+            if (latestRoom.gameType === 'escoba') {
+              runEscobaAITurn(roomId);
+            } else if (latestRoom.gameType === 'conquian') {
+              runAITurn(roomId);
+            }
+          }
         }
-      }, RECONNECT_GRACE_MS);
+      }, graceMs);
     }
   });
 });

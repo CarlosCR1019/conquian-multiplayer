@@ -525,6 +525,8 @@ const listOpenRooms = (rooms, gameType = null) => {
     const playerCount = Object.keys(room.players || {}).length;
     const maxPlayers = room.maxPlayers || 2;
     if (playerCount >= maxPlayers) continue;
+    const hasConnectedHuman = Object.values(room.players || {}).some((p) => !p.isBot && !p.disconnected);
+    if (!hasConnectedHuman) continue;
     const hostPlayer = room.players[room.hostId] || Object.values(room.players)[0];
     list.push({
       id: room.id,

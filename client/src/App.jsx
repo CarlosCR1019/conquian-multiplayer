@@ -69,7 +69,13 @@ import './index.css';
 const isConquianSubpath = typeof window !== 'undefined' && window.location.pathname.startsWith('/conquian');
 const SOCKET_URL = import.meta.env.PROD ? window.location.origin : 'http://localhost:3001';
 const SOCKET_PATH = import.meta.env.PROD && isConquianSubpath ? '/conquian/socket.io' : '/socket.io';
-const socket = io(SOCKET_URL, { path: SOCKET_PATH });
+const socket = io(SOCKET_URL, {
+  path: SOCKET_PATH,
+  reconnection: true,
+  reconnectionAttempts: Infinity,
+  reconnectionDelay: 1000,
+  reconnectionDelayMax: 5000
+});
 
 const getOrCreatePlayerToken = () => {
   let token = localStorage.getItem('conquian_token');
@@ -160,6 +166,8 @@ function App() {
   const roomRef = useRef(null);
   const activeGameRef = useRef(activeGame);
   const bootIdRef = useRef(null);
+  const rejoinInFlightRef = useRef(false);
+  const wasDisconnectedRef = useRef(false);
 
   useEffect(() => {
     xpRef.current = xp;
@@ -255,7 +263,8 @@ function App() {
   }, []);
 
   useEffect(() => {
-    const attemptAutoRejoin = () => {
+    const attemptAutoRejoin = ({ silent = false } = {}) => {
+      if (rejoinInFlightRef.current) return;
       try {
         const hadLiveRoom = Boolean(roomRef.current?.id);
         let targetRoomId = roomRef.current?.id || null;
@@ -268,32 +277,60 @@ function App() {
         }
         if (!targetRoomId) return;
 
+        rejoinInFlightRef.current = true;
         socket.emit('rejoinRoom', { roomId: targetRoomId, playerToken }, (res) => {
+          rejoinInFlightRef.current = false;
           if (res?.success && res.room) {
             setRoom(res.room);
             setMyId(res.room.viewerId || socket.id);
             setActiveGame(res.room.gameType || 'conquian');
-            addToast(`¡Reconectado a la sala ${targetRoomId}!`, 'success');
+            const shouldToast = !silent && (!hadLiveRoom || wasDisconnectedRef.current);
+            wasDisconnectedRef.current = false;
+            if (shouldToast) {
+              addToast(`¡Reconectado a la sala ${targetRoomId}!`, 'success');
+            }
           } else {
-            localStorage.removeItem('conquian_active_room');
-            setRoom(null);
-            setSelectedHandIds([]);
-            setSelectedTableIds([]);
-            setSelectedDiscard(false);
-            if (hadLiveRoom) {
-              addToast('El servidor se reinició o la mesa expiró. Inicia una nueva partida.', 'warning');
+            wasDisconnectedRef.current = false;
+            if (!roomRef.current || roomRef.current.id === targetRoomId) {
+              localStorage.removeItem('conquian_active_room');
+              setRoom(null);
+              setSelectedHandIds([]);
+              setSelectedTableIds([]);
+              setSelectedDiscard(false);
+              if (hadLiveRoom) {
+                addToast('El servidor se reinició o la mesa expiró. Inicia una nueva partida.', 'warning');
+              }
             }
           }
         });
       } catch {
-        localStorage.removeItem('conquian_active_room');
-        setRoom(null);
+        rejoinInFlightRef.current = false;
+        wasDisconnectedRef.current = false;
+        if (!roomRef.current) {
+          localStorage.removeItem('conquian_active_room');
+          setRoom(null);
+        }
       }
     };
 
     const onConnect = () => {
       setMyId(socket.id);
       attemptAutoRejoin();
+    };
+
+    const onDisconnect = () => {
+      wasDisconnectedRef.current = true;
+    };
+
+    const handleWakeSync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!socket.connected) {
+        socket.connect();
+        return;
+      }
+      if (roomRef.current?.id) {
+        attemptAutoRejoin({ silent: true });
+      }
     };
 
     const onServerInfo = ({ bootId }) => {
@@ -341,12 +378,12 @@ function App() {
       if (activeId) setMyId(activeId);
       setRoom(updatedRoom);
 
-      if (updatedRoom.id && !updatedRoom.winner) {
+      if (updatedRoom.id && (!updatedRoom.winner || !updatedRoom.isBotMatch)) {
         localStorage.setItem(
           'conquian_active_room',
           JSON.stringify({ roomId: updatedRoom.id, isBotMatch: Boolean(updatedRoom.isBotMatch) })
         );
-      } else if (updatedRoom.winner) {
+      } else if (updatedRoom.winner && updatedRoom.isBotMatch) {
         localStorage.removeItem('conquian_active_room');
       }
 
@@ -449,19 +486,25 @@ function App() {
       attemptAutoRejoin();
     }
     socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
     socket.on('serverInfo', onServerInfo);
     socket.on('roomExpired', onRoomExpired);
     socket.on('roomUpdated', onRoomUpdated);
     socket.on('actionError', onActionError);
     socket.on('reaction', onReaction);
+    document.addEventListener('visibilitychange', handleWakeSync);
+    window.addEventListener('online', handleWakeSync);
 
     return () => {
       socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
       socket.off('serverInfo', onServerInfo);
       socket.off('roomExpired', onRoomExpired);
       socket.off('roomUpdated', onRoomUpdated);
       socket.off('actionError', onActionError);
       socket.off('reaction', onReaction);
+      document.removeEventListener('visibilitychange', handleWakeSync);
+      window.removeEventListener('online', handleWakeSync);
     };
   }, [addToast, playerToken, triggerCoinPopup, triggerMeldStamp]);
 
