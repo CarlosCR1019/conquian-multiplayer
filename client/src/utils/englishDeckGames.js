@@ -367,6 +367,31 @@ export const evaluateBestPokerHand = (cards) => {
   return best;
 };
 
+export const evaluateHoldemShowdown = (activeSeats, community) => {
+  const evalBySeat = {};
+  let bestEval = null;
+  let winnerIds = [];
+
+  for (const seat of activeSeats || []) {
+    const evalRes = evaluateBestPokerHand([...(seat.hand || []), ...(community || [])]);
+    evalBySeat[seat.id] = evalRes;
+    if (!bestEval) {
+      bestEval = evalRes;
+      winnerIds = [seat.id];
+    } else {
+      const cmp = comparePokerHands(evalRes, bestEval);
+      if (cmp > 0) {
+        bestEval = evalRes;
+        winnerIds = [seat.id];
+      } else if (cmp === 0) {
+        winnerIds.push(seat.id);
+      }
+    }
+  }
+
+  return { winnerIds, evalBySeat, bestEval };
+};
+
 export const JACKS_OR_BETTER_PAYTABLE = [
   { key: 'royal', label: 'Escalera Real', multiplier: 250 },
   { key: 'straight_flush', label: 'Escalera de Color', multiplier: 50 },
@@ -595,6 +620,88 @@ export const chooseBriscaAIMove = (hand, leadCard, trumpSuit, difficulty = 'medi
   });
 
   // On medium, if AI has a cheap non-trump winner for 0-point trick, it might still take it; on hard, saves trumps
+  if (difficulty === 'medium' && winningCards.length > 0 && winningCards[0].suit !== trumpSuit && getBriscaPoints(winningCards[0]) === 0) {
+    return winningCards[0];
+  }
+
+  return sortedDiscard[0];
+};
+
+export const createBriscaDeckForPlayers = (playerCount = 2) => {
+  const suits = ['oros', 'copas', 'espadas', 'bastos'];
+  const values = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12];
+  const deck = [];
+  for (const suit of suits) {
+    for (const value of values) {
+      if (playerCount === 3 && suit === 'oros' && value === 2) continue;
+      deck.push({ id: `${suit}-${value}`, suit, value });
+    }
+  }
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
+};
+
+export const resolveBriscaTrickMulti = (playedEntries, trumpSuit) => {
+  if (!Array.isArray(playedEntries) || playedEntries.length === 0) {
+    return { winnerId: null, points: 0 };
+  }
+  let best = playedEntries[0];
+  let points = getBriscaPoints(best.card);
+
+  for (let i = 1; i < playedEntries.length; i++) {
+    const entry = playedEntries[i];
+    points += getBriscaPoints(entry.card);
+    if (resolveBriscaTrick(best.card, entry.card, trumpSuit).winner === 'follow') {
+      best = entry;
+    }
+  }
+
+  return { winnerId: best.actorId, points };
+};
+
+export const chooseBriscaAIMoveMulti = (hand, playedEntries, trumpSuit, difficulty = 'medium') => {
+  if (!Array.isArray(hand) || hand.length === 0) return null;
+  if (!Array.isArray(playedEntries) || playedEntries.length === 0) {
+    return chooseBriscaAIMove(hand, null, trumpSuit, difficulty);
+  }
+
+  if (difficulty === 'easy') {
+    return hand[Math.floor(Math.random() * hand.length)];
+  }
+
+  let best = playedEntries[0];
+  let trickPoints = getBriscaPoints(best.card);
+  for (let i = 1; i < playedEntries.length; i++) {
+    const entry = playedEntries[i];
+    trickPoints += getBriscaPoints(entry.card);
+    if (resolveBriscaTrick(best.card, entry.card, trumpSuit).winner === 'follow') {
+      best = entry;
+    }
+  }
+
+  const winningCards = hand.filter(
+    (c) => resolveBriscaTrick(best.card, c, trumpSuit).winner === 'follow'
+  );
+  const threshold = difficulty === 'hard' ? 2 : 3;
+
+  if (winningCards.length > 0 && trickPoints >= threshold) {
+    winningCards.sort((a, b) => {
+      const costA = (a.suit === trumpSuit ? 25 : 0) + getBriscaPoints(a) + getBriscaStrength(a) * 0.2;
+      const costB = (b.suit === trumpSuit ? 25 : 0) + getBriscaPoints(b) + getBriscaStrength(b) * 0.2;
+      return costA - costB;
+    });
+    return winningCards[0];
+  }
+
+  const sortedDiscard = [...hand].sort((a, b) => {
+    const valA = (a.suit === trumpSuit ? 30 : 0) + getBriscaPoints(a) * 3 + getBriscaStrength(a) * 0.2;
+    const valB = (b.suit === trumpSuit ? 30 : 0) + getBriscaPoints(b) * 3 + getBriscaStrength(b) * 0.2;
+    return valA - valB;
+  });
+
   if (difficulty === 'medium' && winningCards.length > 0 && winningCards[0].suit !== trumpSuit && getBriscaPoints(winningCards[0]) === 0) {
     return winningCards[0];
   }

@@ -90,3 +90,22 @@ test('chooseEscobaAIMove sweeps Escoba when available and avoids risky drops in 
   assert.equal(moveSafeDrop.tableCards.length, 0);
   assert.equal(moveSafeDrop.handCard.id, 'espadas-5');
 });
+
+test('scoreEscobaRound awards majority points only to strict leader in 4-player tables', () => {
+  const result = scoreEscobaRound({
+    p1: { id: 'p1', name: 'Carlos', escobas: 1, captured: [c('oros', 7), c('copas', 7), c('oros', 1), c('bastos', 1), c('bastos', 2)] }, // 5 cards, 2 sietes (tied with p2), 2 oros
+    p2: { id: 'p2', name: 'Bot 1', escobas: 0, captured: [c('espadas', 7), c('bastos', 7), c('oros', 2), c('oros', 3), c('oros', 4), c('copas', 1)] }, // 6 cards, 2 sietes (tied), 3 oros (unique!)
+    p3: { id: 'p3', name: 'Bot 2', escobas: 0, captured: Array.from({ length: 10 }, (_, i) => c('espadas', (i % 6) + 1)) }, // 10 cards (unique!)
+    p4: { id: 'p4', name: 'Bot 3', escobas: 0, captured: [c('copas', 2)] }
+  });
+
+  // p1: 1 escoba + 1 (7 de oros) = 2; sietes tied -> 0
+  assert.equal(result.byPlayer.p1.sietesPoint, 0);
+  assert.equal(result.byPlayer.p1.totalPoints, 2);
+  // p2: 1 (oros) = 1
+  assert.equal(result.byPlayer.p2.orosPoint, 1);
+  assert.equal(result.byPlayer.p2.totalPoints, 1);
+  // p3: 1 (cards) = 1
+  assert.equal(result.byPlayer.p3.cardsPoint, 1);
+  assert.equal(result.winner, 'p1');
+});

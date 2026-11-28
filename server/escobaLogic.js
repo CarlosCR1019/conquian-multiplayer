@@ -83,6 +83,24 @@ const findCapturesForCard = (handCard, tableCards) => {
   return results;
 };
 
+const awardMajorityPoint = (rows, countKey, pointKey) => {
+  if (!Array.isArray(rows) || rows.length < 2) return;
+  let maxVal = -1;
+  let leaders = [];
+  for (const row of rows) {
+    const val = row[countKey] || 0;
+    if (val > maxVal) {
+      maxVal = val;
+      leaders = [row];
+    } else if (val === maxVal) {
+      leaders.push(row);
+    }
+  }
+  if (maxVal > 0 && leaders.length === 1) {
+    leaders[0][pointKey] = 1;
+  }
+};
+
 const scoreEscobaRound = (playersMap) => {
   const entries = Object.values(playersMap || {});
   if (entries.length === 0) return { byPlayer: {}, winner: 'empate' };
@@ -111,18 +129,11 @@ const scoreEscobaRound = (playersMap) => {
     };
   }
 
-  if (entries.length === 2) {
-    const a = raw[entries[0].id];
-    const b = raw[entries[1].id];
-
-    if (a.sietesCount > b.sietesCount) a.sietesPoint = 1;
-    else if (b.sietesCount > a.sietesCount) b.sietesPoint = 1;
-
-    if (a.orosCount > b.orosCount) a.orosPoint = 1;
-    else if (b.orosCount > a.orosCount) b.orosPoint = 1;
-
-    if (a.cardsCount > b.cardsCount) a.cardsPoint = 1;
-    else if (b.cardsCount > a.cardsCount) b.cardsPoint = 1;
+  const rows = Object.values(raw);
+  if (rows.length >= 2) {
+    awardMajorityPoint(rows, 'sietesCount', 'sietesPoint');
+    awardMajorityPoint(rows, 'orosCount', 'orosPoint');
+    awardMajorityPoint(rows, 'cardsCount', 'cardsPoint');
   }
 
   let bestScore = -1;

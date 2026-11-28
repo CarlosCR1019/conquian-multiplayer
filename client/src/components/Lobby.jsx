@@ -32,6 +32,8 @@ export const Lobby = ({
   xp,
   difficulty,
   onSelectDifficulty,
+  botCount = 1,
+  onSelectBotCount,
   gameMode,
   onSelectGameMode,
   roomInput,
@@ -49,6 +51,7 @@ export const Lobby = ({
 
   const progress = getPlayerProgress(xp);
   const selectedDiff = DIFFICULTIES.find(d => d.id === difficulty) || DIFFICULTIES[1];
+  const scaledReward = Math.round(selectedDiff.reward * (1 + (botCount - 1) * 0.45));
 
   const handleConfirmName = () => {
     const trimmed = tempName.trim();
@@ -283,12 +286,36 @@ export const Lobby = ({
                     <p className="diff-desc">{diff.description}</p>
                     <div className="diff-economy">
                       <span>Apuesta: <strong>🪙 {diff.stake}</strong></span>
-                      <span style={{ color: '#10b981' }}>Premio: <strong>🪙 {diff.reward}</strong></span>
+                      <span style={{ color: '#10b981' }}>
+                        Premio: <strong>🪙 {Math.round(diff.reward * (1 + (botCount - 1) * 0.45))}</strong>
+                      </span>
                     </div>
                   </motion.button>
                 );
               })}
             </div>
+
+            {onSelectBotCount && (
+              <div className="bot-count-selector">
+                <span className="bot-count-label">Jugadores en mesa:</span>
+                <div className="bot-count-pills">
+                  {[
+                    { count: 1, label: '1 Bot (Mano a Mano)' },
+                    { count: 2, label: '2 Bots (Mesa de 3)' },
+                    { count: 3, label: '3 Bots (Mesa de 4)' }
+                  ].map((opt) => (
+                    <button
+                      key={opt.count}
+                      type="button"
+                      className={`bot-count-pill ${botCount === opt.count ? 'active' : ''}`}
+                      onClick={() => onSelectBotCount(opt.count)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <button
               className="btn btn-emerald"
@@ -296,7 +323,9 @@ export const Lobby = ({
               onClick={onCreateBotMatch}
             >
               <Bot size={20} />
-              Jugar vs {selectedDiff.botName} ({selectedDiff.label})
+              {botCount === 1
+                ? `Jugar vs ${selectedDiff.botName} (${selectedDiff.label}) · 🪙 ${scaledReward}`
+                : `Jugar Mesa de ${botCount + 1} vs ${botCount} Bots (${selectedDiff.label}) · 🪙 ${scaledReward}`}
             </button>
           </div>
 

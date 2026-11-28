@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
-  Clock,
   Crown,
   Edit3,
   Flame,
@@ -24,17 +23,17 @@ const SPANISH_GAMES = [
     icon: '👑',
     badge: 'Clásico • Popular',
     badgeType: 'gold',
-    tags: ['1v1 Online', '3 Niveles IA', 'Reacomodo'],
-    description: 'Forma Tercias y Corridas hasta reunir 9 cartas válidas en mesa antes que tu rival.',
+    tags: ['Hasta 4P', '1 a 3 Bots', 'Reacomodo'],
+    description: 'Forma Tercias y Corridas hasta reunir 9 cartas válidas en mesa antes que tus rivales.',
     cta: 'Entrar a Conquián'
   },
   {
     id: 'escoba',
     title: 'Escoba del 15',
     icon: '🧹',
-    badge: '1v1 Online + IA',
+    badge: 'Multi-Bot • Online',
     badgeType: 'emerald',
-    tags: ['1v1 Online', '3 Niveles IA', 'Suma 15'],
+    tags: ['Hasta 4P', '1 a 3 Bots', 'Suma 15'],
     description: 'Captura cartas sumando exactamente 15 puntos y barre el paño para hacer Escobas.',
     cta: 'Entrar a Escoba'
   },
@@ -42,10 +41,10 @@ const SPANISH_GAMES = [
     id: 'brisca',
     title: 'Brisca',
     icon: '⚔️',
-    badge: '¡Nuevo!',
+    badge: 'Multi-Bot • Triunfo',
     badgeType: 'emerald',
-    tags: ['3 Niveles IA', 'Triunfo', '120 Puntos'],
-    description: 'Clásico español de bazas y palo de triunfo. Junta más de 60 puntos para ganar.',
+    tags: ['Hasta 4P', '1 a 3 Bots', '120 Puntos'],
+    description: 'Clásico español de bazas y palo de triunfo. Vence a la mesa sumando más puntos.',
     cta: 'Jugar Brisca'
   },
   {
@@ -65,7 +64,7 @@ const ENGLISH_GAMES = [
     id: 'blackjack',
     title: 'Blackjack 21',
     icon: '♠️',
-    badge: '¡Nuevo! • Casino',
+    badge: 'Casino • 3:2',
     badgeType: 'gold',
     tags: ['Ases 1/11', 'Doblar 2x', 'Natural 2.5x'],
     description: 'Alcanza 21 antes que el crupier sin pasarte. Incluye Doblar y Blackjack 3:2.',
@@ -75,17 +74,17 @@ const ENGLISH_GAMES = [
     id: 'poker',
     title: "Texas Hold'em",
     icon: '🤠',
-    badge: '¡Nuevo! • 1v1 IA',
+    badge: 'Hasta 6P • IA',
     badgeType: 'emerald',
-    tags: ['Heads-Up', '3 Niveles IA', 'Sin Límite'],
-    description: 'Duelo de póker No-Limit frente a la IA con ciegas, subidas, All-In y Showdown.',
+    tags: ['1 a 5 Bots', '3 Niveles IA', 'Sin Límite'],
+    description: 'Mesa de póker No-Limit hasta 6 jugadores frente a la IA con ciegas, subidas y Showdown.',
     cta: 'Ir a la Mesa'
   },
   {
     id: 'videopoker',
     title: 'Video Poker',
     icon: '🎰',
-    badge: '¡Nuevo! • 250x',
+    badge: 'Pago 250x',
     badgeType: 'blue',
     tags: ['Jotas o Mejor', 'Guardar Cartas', 'Tabla 250x'],
     description: 'Conserva tus mejores cartas, cambia el resto y cobra premios hasta Escalera Real.',
@@ -95,7 +94,7 @@ const ENGLISH_GAMES = [
     id: 'solitaire',
     title: 'Solitario Klondike',
     icon: '🂡',
-    badge: '¡Nuevo! • Clásico',
+    badge: 'Clásico • +150 🪙',
     badgeType: 'emerald',
     tags: ['7 Columnas', 'Auto-Base', '+150 🪙'],
     description: 'Ordena las 52 cartas en las 4 bases del As al Rey. Incluye botón Auto-Base.',
@@ -105,7 +104,7 @@ const ENGLISH_GAMES = [
     id: 'hilo',
     title: 'Mayor o Menor',
     icon: '📈',
-    badge: '¡Nuevo! • Racha',
+    badge: 'Racha • 6x',
     badgeType: 'gold',
     tags: ['Multiplicador Dinámico', 'Hasta 6x', 'Cash-Out'],
     description: 'Adivina si la siguiente carta será mayor o menor, multiplica tu bote y cobra a tiempo.',
@@ -113,20 +112,26 @@ const ENGLISH_GAMES = [
   }
 ];
 
-const UPCOMING_GAMES = [
+const MEXICAN_GAMES = [
   {
     id: 'domino',
     title: 'Dominó Mexicano',
     icon: '🁣',
-    subtitle: 'Doble 6 • Tradicional',
-    description: 'Acomoda fichas en cadena y cierra la mesa.'
+    badge: '¡Nuevo! • Hasta 4P',
+    badgeType: 'gold',
+    tags: ['Doble 6', '1 a 3 Bots', 'Juego Trancado'],
+    description: 'Acomoda fichas en cadena desde la mula más alta o gana por menos puntos si se tranca.',
+    cta: 'Jugar Dominó'
   },
   {
     id: 'loteria',
     title: 'Lotería Mexicana',
     icon: '🎺',
-    subtitle: 'Modo Fiesta • Tablas',
-    description: 'Cantador en vivo para jugar en grupo por código.'
+    badge: '¡Nuevo! • 54 Cartas',
+    badgeType: 'emerald',
+    tags: ['1 a 5 Bots', 'Voz Cantador', '4 Modos'],
+    description: 'Pon tus frijolitos al ritmo del cantador y grita ¡Lotería! antes que los bots.',
+    cta: '¡Corre y se va!'
   }
 ];
 
@@ -142,12 +147,11 @@ export const GameHub = ({
   xp,
   onSelectGame,
   onOpenShop,
-  equippedTable = 'emerald',
-  onNotifyComingSoon
+  equippedTable = 'emerald'
 }) => {
   const [tempName, setTempName] = useState(playerName || '');
   const [editingName, setEditingName] = useState(false);
-  const [deckFilter, setDeckFilter] = useState('all'); // all | spanish | english
+  const [deckFilter, setDeckFilter] = useState('all'); // all | spanish | english | mexican
 
   const progress = getPlayerProgress(xp);
 
@@ -173,7 +177,7 @@ export const GameHub = ({
             <div className="lobby-emblem">🪙 ♠ ♥ ♦ ♣</div>
             <h1 className="lobby-title" style={{ fontSize: '3rem', marginBottom: '6px' }}>Salón Clásico</h1>
             <p style={{ color: 'var(--text-muted)', marginBottom: '12px' }}>
-              9 Juegos de Baraja Española e Inglesa
+              11 Juegos de Baraja Española, Inglesa y Mesa Mexicana
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -244,10 +248,10 @@ export const GameHub = ({
             <div style={{ textAlign: 'left' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 <h1 className="lobby-title" style={{ margin: 0 }}>Salón Clásico</h1>
-                <span className="pill-badge">9 Juegos Disponibles</span>
+                <span className="pill-badge">11 Juegos Disponibles</span>
               </div>
               <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', marginTop: '4px' }}>
-                Baraja Española e Inglesa — tus monedas, XP y colección se comparten en todo el salón
+                Cartas, Dominó y Lotería — tus monedas, XP y colección se comparten en todo el salón
               </p>
             </div>
 
@@ -352,7 +356,7 @@ export const GameHub = ({
               className={`hub-tab ${deckFilter === 'all' ? 'active' : ''}`}
               onClick={() => setDeckFilter('all')}
             >
-              Todos (9)
+              Todos (11)
             </button>
             <button
               type="button"
@@ -367,6 +371,13 @@ export const GameHub = ({
               onClick={() => setDeckFilter('english')}
             >
               ♠️ Baraja Inglesa (5)
+            </button>
+            <button
+              type="button"
+              className={`hub-tab ${deckFilter === 'mexican' ? 'active' : ''}`}
+              onClick={() => setDeckFilter('mexican')}
+            >
+              🇲🇽 Mesa Mexicana (2)
             </button>
           </div>
 
@@ -392,32 +403,16 @@ export const GameHub = ({
             </div>
           )}
 
-          {/* Upcoming Games */}
-          <div className="section-block">
-            <div className="section-label">
-              <Clock size={15} /> Próximamente en el Salón
+          {(deckFilter === 'all' || deckFilter === 'mexican') && (
+            <div className="section-block">
+              <div className="section-label">
+                <span>🇲🇽</span> Mesa Tradicional Mexicana
+              </div>
+              <div className="hub-grid">
+                {MEXICAN_GAMES.map(renderGameCard)}
+              </div>
             </div>
-            <div className="hub-upcoming-grid">
-              {UPCOMING_GAMES.map((game) => (
-                <button
-                  key={game.id}
-                  type="button"
-                  className="game-card-coming"
-                  onClick={() => onNotifyComingSoon?.(game.title)}
-                >
-                  <div className="coming-header">
-                    <span style={{ fontSize: '1.35rem' }}>{game.icon}</span>
-                    <div>
-                      <strong>{game.title}</strong>
-                      <div className="coming-sub">{game.subtitle}</div>
-                    </div>
-                    <span className="coming-pill">Pronto</span>
-                  </div>
-                  <p>{game.description}</p>
-                </button>
-              ))}
-            </div>
-          </div>
+          )}
         </motion.div>
       </div>
     </div>

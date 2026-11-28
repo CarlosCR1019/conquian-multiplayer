@@ -14,7 +14,10 @@ import {
   canMoveToFoundation,
   canMoveToTableau,
   getBriscaPoints,
-  resolveBriscaTrick
+  resolveBriscaTrick,
+  createBriscaDeckForPlayers,
+  resolveBriscaTrickMulti,
+  evaluateHoldemShowdown
 } from './englishDeckGames.js';
 
 const e = (suit, rank) => ({ id: `${suit}-${rank}`, suit, rank });
@@ -132,4 +135,31 @@ test('Brisca deck sums to 120 points and trump suit beats lead card', () => {
   const sameSuit = resolveBriscaTrick(s('copas', 3), s('copas', 1), 'oros');
   assert.equal(sameSuit.winner, 'follow');
   assert.equal(sameSuit.points, 21);
+});
+
+test('Multi-bot Brisca (3P/4P) and multi-way Holdem showdown work accurately', () => {
+  const deck3P = createBriscaDeckForPlayers(3);
+  assert.equal(deck3P.length, 39);
+  assert.equal(deck3P.reduce((sum, c) => sum + getBriscaPoints(c), 0), 120);
+
+  const deck4P = createBriscaDeckForPlayers(4);
+  assert.equal(deck4P.length, 40);
+
+  const trick = resolveBriscaTrickMulti([
+    { actorId: 'player', card: s('copas', 1) },    // 11 pts
+    { actorId: 'bot_1', card: s('bastos', 3) },    // 10 pts off-suit
+    { actorId: 'bot_2', card: s('oros', 2) },      // trump 0 pts -> wins!
+    { actorId: 'bot_3', card: s('espadas', 12) }   // 4 pts
+  ], 'oros');
+  assert.equal(trick.winnerId, 'bot_2');
+  assert.equal(trick.points, 25);
+
+  const sd = evaluateHoldemShowdown([
+    { id: 'player', hand: [e('spades', 14), e('hearts', 14)] },
+    { id: 'bot_1', hand: [e('diamonds', 13), e('clubs', 13)] },
+    { id: 'bot_2', hand: [e('clubs', 2), e('diamonds', 7)] }
+  ], [
+    e('spades', 9), e('hearts', 5), e('clubs', 10), e('diamonds', 4), e('spades', 3)
+  ]);
+  assert.deepEqual(sd.winnerIds, ['player']);
 });

@@ -17,12 +17,15 @@ import {
 } from 'lucide-react';
 import { playSfx } from '../audio';
 import { PlayingCard } from './PlayingCard';
-import { DIFFICULTIES, SUIT_META, createSpanishDeck } from '../utils/gameHelpers';
+import { DIFFICULTIES, SUIT_META } from '../utils/gameHelpers';
 import {
-  chooseBriscaAIMove,
+  chooseBriscaAIMoveMulti,
+  createBriscaDeckForPlayers,
   getBriscaPoints,
-  resolveBriscaTrick
+  resolveBriscaTrickMulti
 } from '../utils/englishDeckGames';
+
+const EXTRA_BOT_NAMES = ['Bot Sofía', 'Bot Mateo', 'Bot Luna'];
 
 export const BriscaGame = ({
   playerName,
@@ -42,14 +45,12 @@ export const BriscaGame = ({
   addToast
 }) => {
   const [phase, setPhase] = useState('lobby'); // lobby | playing | finished
+  const [botCount, setBotCount] = useState(1);
   const [deck, setDeck] = useState([]);
   const [trumpCard, setTrumpCard] = useState(null);
-  const [playerHand, setPlayerHand] = useState([]);
-  const [aiHand, setAiHand] = useState([]);
-  const [playerPoints, setPlayerPoints] = useState(0);
-  const [aiPoints, setAiPoints] = useState(0);
-  const [trick, setTrick] = useState({ leadActor: 'player', leadCard: null, followCard: null });
-  const [turn, setTurn] = useState('player'); // player | ai | resolving
+  const [seats, setSeats] = useState([]);
+  const [trickPlays, setTrickPlays] = useState([]); // [{ actorId, card }]
+  const [turnIdx, setTurnIdx] = useState(0);
   const [statusText, setStatusText] = useState('Pulsa una carta para jugar baza');
   const [rulesOpen, setRulesOpen] = useState(false);
   const [coinFx, setCoinFx] = useState(null);
@@ -64,6 +65,8 @@ export const BriscaGame = ({
   }, []);
 
   const selectedDiff = DIFFICULTIES.find(d => d.id === difficulty) || DIFFICULTIES[1];
+  const scaledReward = Math.round(selectedDiff.reward * (1 + (botCount - 1) * 0.45));
+  const scaledXpWin = Math.round(selectedDiff.xpWin * (1 + (botCount - 1) * 0.25));
   const trumpSuit = trumpCard?.suit || 'oros';
   const trumpMeta = SUIT_META[trumpSuit] || SUIT_META.oros;
 
@@ -73,16 +76,22 @@ export const BriscaGame = ({
     setTimeout(() => setCoinFx((c) => (c?.id === id ? null : c)), 1600);
   };
 
-  const finishMatch = (finalPlayerPts, finalAiPts) => {
+  const finishMatch = (finalSeats) => {
     activeMatchRef.current = false;
     setPhase('finished');
 
-    if (finalPlayerPts > finalAiPts) {
-      onChangeCoins((prev) => prev + selectedDiff.reward);
-      showCoinFx(`+${selectedDiff.reward}`);
+    const sorted = [...finalSeats].sort((a, b) => b.points - a.points);
+    const maxPts = sorted[0]?.points ?? 0;
+    const winners = sorted.filter(s => s.points === maxPts);
+    const playerWonUnique = winners.length === 1 && winners[0].id === 'player';
+    const playerTiedTop = winners.length > 1 && winners.some(w => w.id === 'player');
+
+    if (playerWonUnique) {
+      onChangeCoins((prev) => prev + scaledReward);
+      showCoinFx(`+${scaledReward}`);
       playSfx('win');
-      onRecordGameResult({ won: true, draw: false, xpGain: selectedDiff.xpWin });
-    } else if (finalPlayerPts === finalAiPts) {
+      onRecordGameResult({ won: true, draw: false, xpGain: scaledXpWin });
+    } else if (playerTiedTop) {
       onChangeCoins((prev) => prev + selectedDiff.stake);
       showCoinFx(`+${selectedDiff.stake}`);
       playSfx('coin');
@@ -91,6 +100,116 @@ export const BriscaGame = ({
       playSfx('lose');
       onRecordGameResult({ won: false, draw: false, xpGain: selectedDiff.xpLoss });
     }
+  };
+
+  const stepNextActor = ({ nextSeats, nextPlays, currDeck, currTrump, nextActorIdx }) => {
+    if (!activeMatchRef.current) return;
+
+    if (nextPlays.length >= nextSeats.length) {
+      concludeTrick({
+        currSeats: nextSeats,
+        completedPlays: nextPlays,
+        currDeck,
+        currTrump
+      });
+      return;
+    }
+
+    const nextSeat = nextSeats[nextActorIdx];
+    setTurnIdx(nextActorIdx);
+
+    if (!nextSeat.isBot) {
+      const leadInfo = nextPlays.length > 0
+        ? `Tu turno — Responde a la baza (${nextPlays.length}/${nextSeats.length})`
+        : 'Tu turno — Abre la siguiente baza';
+      setStatusText(leadInfo);
+      playSfx('turn');
+      return;
+    }
+
+    setStatusText(`${nextSeat.name} está eligiendo carta...`);
+    timerRef.current = setTimeout(() => {
+      if (!activeMatchRef.current) return;
+      const aiCard = chooseBriscaAIMoveMulti(nextSeat.hand, nextPlays, currTrump.suit, selectedDiff.id);
+      const updatedSeats = nextSeats.map((s, idx) =>
+        idx === nextActorIdx ? { ...s, hand: s.hand.filter(c => c.id !== aiCard.id) } : s
+      );
+      const updatedPlays = [...nextPlays, { actorId: nextSeat.id, card: aiCard }];
+
+      setSeats(updatedSeats);
+      setTrickPlays(updatedPlays);
+      playSfx('play');
+      setStatusText(`${nextSeat.name} jugó ${aiCard.value} de ${SUIT_META[aiCard.suit].label}`);
+
+      const followingIdx = (nextActorIdx + 1) % updatedSeats.length;
+      stepNextActor({
+        nextSeats: updatedSeats,
+        nextPlays: updatedPlays,
+        currDeck,
+        currTrump,
+        nextActorIdx: followingIdx
+      });
+    }, 620);
+  };
+
+  const concludeTrick = ({ currSeats, completedPlays, currDeck, currTrump }) => {
+    setTurnIdx(-1);
+    const resolved = resolveBriscaTrickMulti(completedPlays, currTrump.suit);
+    const winnerIdx = currSeats.findIndex(s => s.id === resolved.winnerId);
+    const winnerSeat = currSeats[winnerIdx];
+
+    const scoredSeats = currSeats.map((s, idx) =>
+      idx === winnerIdx ? { ...s, points: s.points + resolved.points } : s
+    );
+    setSeats(scoredSeats);
+    setStatusText(
+      winnerSeat?.id === 'player'
+        ? `¡Ganaste la baza! (+${resolved.points} pts)`
+        : `${winnerSeat?.name || 'Bot'} se lleva la baza (+${resolved.points} pts)`
+    );
+
+    timerRef.current = setTimeout(() => {
+      if (!activeMatchRef.current) return;
+
+      const d = [...currDeck];
+      let tCard = currTrump;
+      const nextSeats = scoredSeats.map(s => ({ ...s, hand: [...s.hand] }));
+
+      const drawOne = () => {
+        if (d.length > 0) return d.shift();
+        if (tCard) {
+          const last = tCard;
+          tCard = null;
+          return last;
+        }
+        return null;
+      };
+
+      // Clockwise draw starting from trick winner
+      for (let offset = 0; offset < nextSeats.length; offset++) {
+        const seatIdx = (winnerIdx + offset) % nextSeats.length;
+        const drawn = drawOne();
+        if (drawn) nextSeats[seatIdx].hand.push(drawn);
+      }
+
+      setDeck(d);
+      setTrumpCard(tCard);
+      setSeats(nextSeats);
+      setTrickPlays([]);
+
+      if (nextSeats.every(s => s.hand.length === 0)) {
+        finishMatch(nextSeats);
+        return;
+      }
+
+      stepNextActor({
+        nextSeats,
+        nextPlays: [],
+        currDeck: d,
+        currTrump: tCard,
+        nextActorIdx: winnerIdx
+      });
+    }, 950);
   };
 
   const startMatch = () => {
@@ -108,165 +227,52 @@ export const BriscaGame = ({
       showCoinFx(`-${selectedDiff.stake}`);
     }
 
-    const fresh = createSpanishDeck();
-    const pHand = fresh.splice(0, 3);
-    const bHand = fresh.splice(0, 3);
-    const muestra = fresh.pop(); // Last card sits face up under deck
+    const totalPlayers = 1 + botCount;
+    const fresh = createBriscaDeckForPlayers(totalPlayers);
+    const newSeats = [
+      { id: 'player', name: playerName, isBot: false, hand: fresh.splice(0, 3), points: 0 }
+    ];
+    for (let i = 0; i < botCount; i++) {
+      newSeats.push({
+        id: `bot_${i + 1}`,
+        name: i === 0 ? selectedDiff.botName : EXTRA_BOT_NAMES[i - 1],
+        isBot: true,
+        hand: fresh.splice(0, 3),
+        points: 0
+      });
+    }
+    const muestra = fresh.pop();
 
     activeMatchRef.current = true;
     setDeck(fresh);
     setTrumpCard(muestra);
-    setPlayerHand(pHand);
-    setAiHand(bHand);
-    setPlayerPoints(0);
-    setAiPoints(0);
-    setTrick({ leadActor: 'player', leadCard: null, followCard: null });
-    setTurn('player');
+    setSeats(newSeats);
+    setTrickPlays([]);
+    setTurnIdx(0);
     setStatusText(`Triunfo: ${SUIT_META[muestra.suit].label} — Juega tu primera carta`);
     setPhase('playing');
     playSfx('deal');
   };
 
-  const concludeTrick = ({
-    leadActor,
-    leadCard,
-    followCard,
-    nextPlayerHand,
-    nextAiHand,
-    currDeck,
-    currTrump,
-    currPlayerPts,
-    currAiPts
-  }) => {
-    setTurn('resolving');
-    const resolved = resolveBriscaTrick(leadCard, followCard, currTrump.suit);
-    const trickWinner = resolved.winner === 'lead'
-      ? leadActor
-      : (leadActor === 'player' ? 'ai' : 'player');
-
-    const newP = currPlayerPts + (trickWinner === 'player' ? resolved.points : 0);
-    const newA = currAiPts + (trickWinner === 'ai' ? resolved.points : 0);
-
-    setStatusText(
-      trickWinner === 'player'
-        ? `¡Ganaste la baza! (+${resolved.points} pts)`
-        : `${selectedDiff.botName} se lleva la baza (+${resolved.points} pts)`
-    );
-
-    timerRef.current = setTimeout(() => {
-      if (!activeMatchRef.current) return;
-
-      setPlayerPoints(newP);
-      setAiPoints(newA);
-
-      // Draw replacements: winner draws first, loser draws second (last card is muestra!)
-      const d = [...currDeck];
-      let tCard = currTrump;
-      const pHandNext = [...nextPlayerHand];
-      const aHandNext = [...nextAiHand];
-
-      const drawOne = () => {
-        if (d.length > 0) return d.shift();
-        if (tCard) {
-          const last = tCard;
-          tCard = null;
-          return last;
-        }
-        return null;
-      };
-
-      if (trickWinner === 'player') {
-        const c1 = drawOne();
-        const c2 = drawOne();
-        if (c1) pHandNext.push(c1);
-        if (c2) aHandNext.push(c2);
-      } else {
-        const c1 = drawOne();
-        const c2 = drawOne();
-        if (c1) aHandNext.push(c1);
-        if (c2) pHandNext.push(c2);
-      }
-
-      setDeck(d);
-      setTrumpCard(tCard);
-      setPlayerHand(pHandNext);
-      setAiHand(aHandNext);
-      setTrick({ leadActor: trickWinner, leadCard: null, followCard: null });
-
-      if (pHandNext.length === 0 && aHandNext.length === 0) {
-        finishMatch(newP, newA);
-        return;
-      }
-
-      if (trickWinner === 'player') {
-        setTurn('player');
-        setStatusText('Tu turno — Abre la siguiente baza');
-        playSfx('turn');
-      } else {
-        setTurn('ai');
-        setStatusText(`${selectedDiff.botName} abre la baza...`);
-        timerRef.current = setTimeout(() => {
-          const aiCard = chooseBriscaAIMove(aHandNext, null, currTrump.suit, selectedDiff.id);
-          const remainingAi = aHandNext.filter(c => c.id !== aiCard.id);
-          setAiHand(remainingAi);
-          setTrick({ leadActor: 'ai', leadCard: aiCard, followCard: null });
-          setTurn('player');
-          setStatusText(`${selectedDiff.botName} jugó ${aiCard.value} de ${SUIT_META[aiCard.suit].label} — Responde con tu carta`);
-          playSfx('play');
-        }, 650);
-      }
-    }, 900);
-  };
-
   const handlePlayPlayerCard = (card) => {
-    if (phase !== 'playing' || turn !== 'player') return;
+    if (phase !== 'playing' || turnIdx !== 0) return;
     playSfx('play');
 
-    const nextPlayerHand = playerHand.filter(c => c.id !== card.id);
-    setPlayerHand(nextPlayerHand);
+    const updatedSeats = seats.map((s, idx) =>
+      idx === 0 ? { ...s, hand: s.hand.filter(c => c.id !== card.id) } : s
+    );
+    const updatedPlays = [...trickPlays, { actorId: 'player', card }];
 
-    // Player is following AI's lead card
-    if (trick.leadActor === 'ai' && trick.leadCard) {
-      setTrick({ ...trick, followCard: card });
-      concludeTrick({
-        leadActor: 'ai',
-        leadCard: trick.leadCard,
-        followCard: card,
-        nextPlayerHand,
-        nextAiHand: aiHand,
-        currDeck: deck,
-        currTrump: trumpCard,
-        currPlayerPts: playerPoints,
-        currAiPts: aiPoints
-      });
-      return;
-    }
+    setSeats(updatedSeats);
+    setTrickPlays(updatedPlays);
 
-    // Player led; AI responds
-    setTrick({ leadActor: 'player', leadCard: card, followCard: null });
-    setTurn('ai');
-    setStatusText(`${selectedDiff.botName} está pensando su respuesta...`);
-
-    timerRef.current = setTimeout(() => {
-      if (!activeMatchRef.current) return;
-      const aiCard = chooseBriscaAIMove(aiHand, card, trumpSuit, selectedDiff.id);
-      const nextAiHand = aiHand.filter(c => c.id !== aiCard.id);
-      setAiHand(nextAiHand);
-      setTrick({ leadActor: 'player', leadCard: card, followCard: aiCard });
-      playSfx('play');
-
-      concludeTrick({
-        leadActor: 'player',
-        leadCard: card,
-        followCard: aiCard,
-        nextPlayerHand,
-        nextAiHand,
-        currDeck: deck,
-        currTrump: trumpCard,
-        currPlayerPts: playerPoints,
-        currAiPts: aiPoints
-      });
-    }, 700);
+    stepNextActor({
+      nextSeats: updatedSeats,
+      nextPlays: updatedPlays,
+      currDeck: deck,
+      currTrump: trumpCard,
+      nextActorIdx: 1 % updatedSeats.length
+    });
   };
 
   const BriscaRules = (
@@ -299,8 +305,8 @@ export const BriscaGame = ({
                 <p><strong>As (1) = 11 pts</strong>, <strong>Tres (3) = 10 pts</strong>, <strong>Rey (12) = 4 pts</strong>, <strong>Caballo (11) = 3 pts</strong>, <strong>Sota (10) = 2 pts</strong>. El resto vale 0.</p>
               </div>
               <div className="rule-card">
-                <h4>2. El Triunfo (Muestra)</h4>
-                <p>El palo de la carta boca arriba bajo el mazo es el <strong>Triunfo</strong> y vence a cualquier otro palo. En Brisca no es obligatorio asistir al palo. ¡Gana quien supere <strong>60 puntos</strong>!</p>
+                <h4>2. El Triunfo y Mesas Multi-Bot</h4>
+                <p>El palo de la <strong>Muestra</strong> vence a cualquier otro palo. Juega mano a mano o contra <strong>2 o 3 Bots</strong> para multiplicar tu premio.</p>
               </div>
             </div>
             <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end' }}>
@@ -327,7 +333,7 @@ export const BriscaGame = ({
                   <h1 className="lobby-title" style={{ margin: 0, fontSize: '2rem' }}>⚔️ Brisca</h1>
                 </div>
                 <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '6px' }}>
-                  Clásico español de bazas y palo de triunfo (120 puntos en juego)
+                  Clásico español de bazas y palo de triunfo (2 a 4 jugadores)
                 </p>
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -340,7 +346,7 @@ export const BriscaGame = ({
             </div>
 
             <div className="section-block">
-              <div className="section-label"><Bot size={15} /> Elige Nivel del Rival</div>
+              <div className="section-label"><Bot size={15} /> Elige Nivel y Mesa</div>
               <div className="difficulty-grid">
                 {DIFFICULTIES.map((diff) => {
                   const active = difficulty === diff.id;
@@ -362,14 +368,38 @@ export const BriscaGame = ({
                       <p className="diff-desc">{diff.description}</p>
                       <div className="diff-economy">
                         <span>Apuesta: <strong>🪙 {diff.stake}</strong></span>
-                        <span style={{ color: '#10b981' }}>Premio: <strong>🪙 {diff.reward}</strong></span>
+                        <span style={{ color: '#10b981' }}>
+                          Premio: <strong>🪙 {Math.round(diff.reward * (1 + (botCount - 1) * 0.45))}</strong>
+                        </span>
                       </div>
                     </motion.button>
                   );
                 })}
               </div>
+
+              <div className="bot-count-selector">
+                <span className="bot-count-label">Jugadores en mesa:</span>
+                <div className="bot-count-pills">
+                  {[
+                    { count: 1, label: '1 Bot (2P)' },
+                    { count: 2, label: '2 Bots (3P)' },
+                    { count: 3, label: '3 Bots (4P)' }
+                  ].map((opt) => (
+                    <button
+                      key={opt.count}
+                      type="button"
+                      className={`bot-count-pill ${botCount === opt.count ? 'active' : ''}`}
+                      onClick={() => setBotCount(opt.count)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <button className="btn btn-emerald" style={{ width: '100%', justifyContent: 'center', marginTop: '12px' }} onClick={startMatch}>
-                <Swords size={18} /> Jugar Brisca vs {selectedDiff.botName} (🪙 {selectedDiff.stake})
+                <Swords size={18} />
+                Jugar Brisca ({1 + botCount}P) · Apuesta 🪙 {selectedDiff.stake} · Premio 🪙 {scaledReward}
               </button>
             </div>
           </motion.div>
@@ -378,8 +408,13 @@ export const BriscaGame = ({
     );
   }
 
-  const isWin = playerPoints > aiPoints;
-  const isDraw = playerPoints === aiPoints;
+  const playerSeat = seats[0] || { id: 'player', name: playerName, hand: [], points: 0 };
+  const botSeats = seats.slice(1);
+  const sortedStandings = [...seats].sort((a, b) => b.points - a.points);
+  const topPts = sortedStandings[0]?.points ?? 0;
+  const topWinners = sortedStandings.filter(s => s.points === topPts);
+  const isWin = topWinners.length === 1 && topWinners[0].id === 'player';
+  const isDraw = topWinners.length > 1 && topWinners.some(s => s.id === 'player');
 
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
@@ -387,10 +422,20 @@ export const BriscaGame = ({
       <div className="game-table">
         <header className="top-bar glass" style={{ borderRadius: 0 }}>
           <div className="top-bar-left">
-            <button className="btn btn-ghost" style={{ padding: '7px 12px' }} onClick={() => setPhase('lobby')}>
+            <button
+              className="btn btn-ghost"
+              style={{ padding: '7px 12px' }}
+              onClick={() => {
+                if (timerRef.current) clearTimeout(timerRef.current);
+                activeMatchRef.current = false;
+                setPhase('lobby');
+              }}
+            >
               <ArrowLeft size={16} /> <span className="hide-xs">Salir</span>
             </button>
-            <strong style={{ color: 'var(--gold)' }}>⚔️ Brisca • {selectedDiff.label}</strong>
+            <strong style={{ color: 'var(--gold)' }}>
+              ⚔️ Brisca • {selectedDiff.label}{botCount > 1 ? ` · ${1 + botCount}P` : ''}
+            </strong>
             <div className="coin-counter-wrap">
               <div className="stat-pill coins-pill"><span>🪙</span><strong>{coins}</strong></div>
               <AnimatePresence>
@@ -425,19 +470,26 @@ export const BriscaGame = ({
                 <h1 style={{ fontSize: '2.4rem', color: isWin ? '#10b981' : isDraw ? '#eab308' : '#ef4444' }}>
                   {isWin ? '¡VICTORIA!' : isDraw ? 'EMPATE' : 'DERROTA'}
                 </h1>
-                <p style={{ color: 'var(--text-muted)', marginBottom: '16px' }}>
-                  {playerName}: <strong>{playerPoints} pts</strong> vs {selectedDiff.botName}: <strong>{aiPoints} pts</strong>
-                </p>
-                <div className="gameover-rewards">
+
+                <div className="standings-list">
+                  {sortedStandings.map((s, idx) => (
+                    <div key={s.id} className={`standing-row ${s.id === 'player' ? 'me' : ''}`}>
+                      <span>#{idx + 1} {s.id === 'player' ? '🙋 ' : '🤖 '}{s.name}</span>
+                      <strong>{s.points} pts</strong>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="gameover-rewards" style={{ marginTop: '14px' }}>
                   <div className="reward-box">
                     <span className="reward-label">Monedas</span>
                     <strong style={{ color: isWin ? '#fbbf24' : isDraw ? '#eab308' : '#f87171' }}>
-                      🪙 {isWin ? `+${selectedDiff.reward}` : isDraw ? `+${selectedDiff.stake}` : `-${selectedDiff.stake}`}
+                      🪙 {isWin ? `+${scaledReward}` : isDraw ? `+${selectedDiff.stake}` : `-${selectedDiff.stake}`}
                     </strong>
                   </div>
                   <div className="reward-box">
                     <span className="reward-label">Experiencia</span>
-                    <strong style={{ color: '#60a5fa' }}>✨ +{isWin ? selectedDiff.xpWin : selectedDiff.xpLoss} XP</strong>
+                    <strong style={{ color: '#60a5fa' }}>✨ +{isWin ? scaledXpWin : selectedDiff.xpLoss} XP</strong>
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '20px' }}>
@@ -449,19 +501,36 @@ export const BriscaGame = ({
           )}
         </AnimatePresence>
 
-        {/* AI AREA */}
+        {/* AI OPPONENTS */}
         <section className="opponent-area">
-          <div className="opponent-header">
-            <div className="opponent-badge">
-              <Bot size={18} color="#fbbf24" />
-              <strong>{selectedDiff.botName}</strong>
-              <span className="count-chip score-chip">{aiPoints} pts</span>
-            </div>
-            <div className="opponent-fan">
-              {aiHand.map((c, i) => (
-                <PlayingCard key={c.id} card={c} faceDown={true} cardBack={equippedBack} compact={true} style={{ marginLeft: i === 0 ? 0 : '-26px' }} />
-              ))}
-            </div>
+          <div className={`opponents-grid opponents-count-${botSeats.length}`}>
+            {botSeats.map((bot, bIdx) => {
+              const isTurn = turnIdx === bIdx + 1;
+              return (
+                <div key={bot.id} className={`opponent-card glass ${isTurn ? 'turn-active' : ''}`}>
+                  <div className="opponent-card-top">
+                    <div className="opponent-badge">
+                      <Bot size={16} color="#fbbf24" />
+                      <strong>{bot.name}</strong>
+                      <span className="count-chip score-chip">{bot.points} pts</span>
+                    </div>
+                  </div>
+                  <div className="opponent-fan">
+                    {bot.hand.map((c, i) => (
+                      <PlayingCard
+                        key={c.id}
+                        card={c}
+                        faceDown={true}
+                        cardBack={equippedBack}
+                        compact={botSeats.length === 1}
+                        mini={botSeats.length > 1}
+                        style={{ marginLeft: i === 0 ? 0 : '-24px' }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </section>
 
@@ -492,47 +561,44 @@ export const BriscaGame = ({
 
           <div className="melds-area glass" style={{ justifyContent: 'center', alignItems: 'center' }}>
             <div className="melds-header" style={{ width: '100%' }}>
-              <span>Baza en Curso</span>
-              <span className="count-chip selected-chip">Tus puntos: {playerPoints} / 120</span>
+              <span>Baza en Curso ({trickPlays.length}/{seats.length})</span>
+              <span className="count-chip selected-chip">Tus puntos: {playerSeat.points} / 120</span>
             </div>
             <div className="siete-cards-row" style={{ minHeight: '150px' }}>
-              {!trick.leadCard && !trick.followCard ? (
+              {trickPlays.length === 0 ? (
                 <div className="siete-placeholder">Juega una carta de tu mano para iniciar la baza</div>
               ) : (
-                <>
-                  {trick.leadCard && (
-                    <div className="escoba-card-wrap">
-                      <PlayingCard card={trick.leadCard} />
-                      <span className="escoba-val-pill">{trick.leadActor === 'player' ? 'Tú' : selectedDiff.botName}</span>
+                trickPlays.map((play) => {
+                  const actor = seats.find(s => s.id === play.actorId);
+                  return (
+                    <div key={play.card.id} className="escoba-card-wrap">
+                      <PlayingCard card={play.card} compact={seats.length > 2} />
+                      <span className="escoba-val-pill">{actor?.id === 'player' ? 'Tú' : actor?.name}</span>
                     </div>
-                  )}
-                  {trick.followCard && (
-                    <div className="escoba-card-wrap">
-                      <PlayingCard card={trick.followCard} />
-                      <span className="escoba-val-pill">{trick.leadActor === 'player' ? selectedDiff.botName : 'Tú'}</span>
-                    </div>
-                  )}
-                </>
+                  );
+                })
               )}
             </div>
           </div>
         </main>
 
         {/* PLAYER HAND */}
-        <section className="player-area glass">
+        <section className={`player-area glass ${turnIdx === 0 ? 'my-turn-glow' : ''}`}>
           <div className="player-area-header">
-            <h3 style={{ margin: 0, fontSize: '1.05rem' }}>Tu Mano ({playerName}) — Toca una carta para jugarla</h3>
-            <span className="count-chip score-chip">{playerPoints} pts</span>
+            <h3 style={{ margin: 0, fontSize: '1.05rem' }}>
+              Tu Mano ({playerName}) — {turnIdx === 0 ? 'Tu turno' : 'Esperando baza'}
+            </h3>
+            <span className="count-chip score-chip">{playerSeat.points} pts</span>
           </div>
           <div className="hand-container">
-            {playerHand.map((card, i) => {
+            {playerSeat.hand.map((card, i) => {
               const pts = getBriscaPoints(card);
               return (
                 <div key={card.id} className="escoba-card-wrap" style={{ marginLeft: i === 0 ? 0 : '-10px' }}>
                   <PlayingCard
                     card={card}
                     dealIndex={i}
-                    disabled={turn !== 'player'}
+                    disabled={turnIdx !== 0}
                     onClick={() => handlePlayPlayerCard(card)}
                   />
                   {pts > 0 && <span className="escoba-val-pill">+{pts} pts</span>}

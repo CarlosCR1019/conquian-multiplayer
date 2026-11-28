@@ -20,15 +20,25 @@ import { playSfx } from '../audio';
 import { EnglishCard } from './EnglishCard';
 import { DIFFICULTIES } from '../utils/gameHelpers';
 import {
-  comparePokerHands,
   createEnglishDeck,
   decideHoldemAIMove,
-  evaluateBestPokerHand
+  evaluateBestPokerHand,
+  evaluateHoldemShowdown
 } from '../utils/englishDeckGames';
 
 const STARTING_STACK = 500;
 const SMALL_BLIND = 10;
 const BIG_BLIND = 20;
+const EXTRA_BOTS = ['Bot Sofía', 'Bot Mateo', 'Bot Luna', 'Bot Diego'];
+
+const findNextSeatIdx = (seatsList, fromIdx, predicate) => {
+  const n = seatsList.length;
+  for (let offset = 1; offset <= n; offset++) {
+    const idx = (fromIdx + offset) % n;
+    if (predicate(seatsList[idx])) return idx;
+  }
+  return -1;
+};
 
 export const TexasHoldemGame = ({
   playerName,
@@ -48,23 +58,23 @@ export const TexasHoldemGame = ({
   addToast
 }) => {
   const [phase, setPhase] = useState('lobby'); // lobby | betting | showdown | matchOver
+  const [botCount, setBotCount] = useState(3);
   const [street, setStreet] = useState('preflop'); // preflop | flop | turn | river
   const [deck, setDeck] = useState([]);
-  const [playerHand, setPlayerHand] = useState([]);
-  const [aiHand, setAiHand] = useState([]);
+  const [seats, setSeats] = useState([]);
   const [community, setCommunity] = useState([]);
-  const [playerStack, setPlayerStack] = useState(STARTING_STACK);
-  const [aiStack, setAiStack] = useState(STARTING_STACK);
   const [pot, setPot] = useState(0);
-  const [playerBet, setPlayerBet] = useState(0);
-  const [aiBet, setAiBet] = useState(0);
-  const [turn, setTurn] = useState('player'); // player | ai
+  const [currentBet, setCurrentBet] = useState(0);
+  const [dealerIdx, setDealerIdx] = useState(0);
+  const [turnIdx, setTurnIdx] = useState(0);
+  const [actedIds, setActedIds] = useState([]);
   const [raiseAmt, setRaiseAmt] = useState(40);
   const [statusText, setStatusText] = useState('');
   const [handResult, setHandResult] = useState(null);
   const [rulesOpen, setRulesOpen] = useState(false);
 
   const timerRef = useRef(null);
+  const activeSessionRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -73,31 +83,24 @@ export const TexasHoldemGame = ({
   }, []);
 
   const selectedDiff = DIFFICULTIES.find(d => d.id === difficulty) || DIFFICULTIES[1];
-  const myBestHand = evaluateBestPokerHand([...playerHand, ...community]);
+  const scaledReward = Math.round(selectedDiff.reward * (1 + (botCount - 1) * 0.45));
+  const scaledXpWin = Math.round(selectedDiff.xpWin * (1 + (botCount - 1) * 0.25));
 
-  const startMatch = () => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-    const needsRescue = coins < selectedDiff.stake;
-    onChangeCoins((prev) => {
-      const base = prev < selectedDiff.stake ? prev + 500 : prev;
-      return base - selectedDiff.stake;
-    });
-    if (needsRescue) {
-      playSfx('coin');
-      addToast?.('¡Rescate del banco! +500 🪙 para entrar a la mesa.', 'success');
-    }
+  const playerSeat = seats[0] || { hand: [], stack: STARTING_STACK, bet: 0, folded: false, allIn: false, eliminated: false };
+  const myBestHand = evaluateBestPokerHand([...(playerSeat.hand || []), ...community]);
 
-    dealNewHand(STARTING_STACK, STARTING_STACK);
-  };
+  const finishMatchCheck = (updatedSeats) => {
+    const humanLost = (updatedSeats[0]?.stack ?? 0) <= 0;
+    const survivors = updatedSeats.filter(s => s.stack > 0);
 
-  const finishMatchCheck = (nextPStack, nextAStack) => {
-    if (nextPStack <= 0 || nextAStack <= 0) {
-      const wonMatch = nextAStack <= 0;
+    if (humanLost || (survivors.length === 1 && survivors[0].id === 'player')) {
+      const wonMatch = !humanLost && survivors.length === 1;
+      activeSessionRef.current = false;
       setPhase('matchOver');
       if (wonMatch) {
-        onChangeCoins((prev) => prev + selectedDiff.reward);
+        onChangeCoins((prev) => prev + scaledReward);
         playSfx('win');
-        onRecordGameResult({ won: true, draw: false, xpGain: selectedDiff.xpWin });
+        onRecordGameResult({ won: true, draw: false, xpGain: scaledXpWin });
       } else {
         playSfx('lose');
         onRecordGameResult({ won: false, draw: false, xpGain: selectedDiff.xpLoss });
@@ -107,127 +110,62 @@ export const TexasHoldemGame = ({
     return false;
   };
 
-  const dealNewHand = (pStackVal, aStackVal) => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-    const d = createEnglishDeck();
-    const pCards = [d.shift(), d.shift()];
-    const aCards = [d.shift(), d.shift()];
-
-    const sb = Math.min(SMALL_BLIND, pStackVal);
-    const bb = Math.min(BIG_BLIND, aStackVal);
-
-    setDeck(d);
-    setPlayerHand(pCards);
-    setAiHand(aCards);
-    setCommunity([]);
-    setPlayerStack(pStackVal - sb);
-    setAiStack(aStackVal - bb);
-    setPot(sb + bb);
-    setPlayerBet(sb);
-    setAiBet(bb);
-    setStreet('preflop');
-    setHandResult(null);
-    setPhase('betting');
-    setTurn('player');
-    setStatusText(`Preflop: Ciegas ${sb}/${bb}. Tu turno (${bb - sb} para igualar).`);
-    playSfx('deal');
-  };
-
-  const resolveShowdown = ({
-    pCards,
-    aCards,
-    commCards,
-    currPot,
-    pStackVal,
-    aStackVal,
-    foldedBy = null
-  }) => {
+  const resolveShowdownState = ({ currSeats, currComm, currPot, soloWinnerId = null }) => {
     setPhase('showdown');
-    let nextP = pStackVal;
-    let nextA = aStackVal;
+    let nextSeats = currSeats.map(s => ({ ...s }));
     let summary;
 
-    if (foldedBy === 'player') {
-      nextA += currPot;
+    if (soloWinnerId) {
+      const wIdx = nextSeats.findIndex(s => s.id === soloWinnerId);
+      if (wIdx !== -1) nextSeats[wIdx].stack += currPot;
+      const wName = nextSeats[wIdx]?.name || 'Ganador';
       summary = {
-        winner: 'ai',
-        title: `Te retiraste — ${selectedDiff.botName} gana $${currPot}`,
-        pHandName: myBestHand.name,
-        aHandName: 'Oculta'
+        winnerIds: [soloWinnerId],
+        title: `${wName} gana el bote ($${currPot}) — rivales retirados`,
+        evalBySeat: {}
       };
-      playSfx('lose');
-    } else if (foldedBy === 'ai') {
-      nextP += currPot;
-      summary = {
-        winner: 'player',
-        title: `¡${selectedDiff.botName} se retiró! Ganas el bote ($${currPot})`,
-        pHandName: myBestHand.name,
-        aHandName: 'Se retiró'
-      };
-      playSfx('win');
+      playSfx(soloWinnerId === 'player' ? 'win' : 'lose');
     } else {
-      const pEval = evaluateBestPokerHand([...pCards, ...commCards]);
-      const aEval = evaluateBestPokerHand([...aCards, ...commCards]);
-      const cmp = comparePokerHands(pEval, aEval);
+      const inHand = nextSeats.filter(s => !s.eliminated && !s.folded);
+      const sd = evaluateHoldemShowdown(inHand, currComm);
+      const splitCount = Math.max(1, sd.winnerIds.length);
+      const share = Math.floor(currPot / splitCount);
+      let rem = currPot % splitCount;
 
-      if (cmp > 0) {
-        nextP += currPot;
-        summary = {
-          winner: 'player',
-          title: `¡Ganas $${currPot} con ${pEval.name}!`,
-          pHandName: pEval.name,
-          aHandName: aEval.name
-        };
-        playSfx('win');
-      } else if (cmp < 0) {
-        nextA += currPot;
-        summary = {
-          winner: 'ai',
-          title: `${selectedDiff.botName} gana $${currPot} con ${aEval.name}`,
-          pHandName: pEval.name,
-          aHandName: aEval.name
-        };
-        playSfx('lose');
-      } else {
-        const half = Math.floor(currPot / 2);
-        nextP += half;
-        nextA += currPot - half;
-        summary = {
-          winner: 'tie',
-          title: `¡Empate! Se reparte el bote ($${currPot})`,
-          pHandName: pEval.name,
-          aHandName: aEval.name
-        };
-        playSfx('coin');
+      for (const wid of sd.winnerIds) {
+        const idx = nextSeats.findIndex(s => s.id === wid);
+        if (idx !== -1) {
+          nextSeats[idx].stack += share + (rem > 0 ? 1 : 0);
+          if (rem > 0) rem -= 1;
+        }
       }
+
+      const winnerNames = sd.winnerIds
+        .map(id => nextSeats.find(s => s.id === id)?.name)
+        .filter(Boolean)
+        .join(' y ');
+      summary = {
+        winnerIds: sd.winnerIds,
+        title: sd.winnerIds.length > 1
+          ? `¡Empate! ${winnerNames} dividen $${currPot} (${sd.bestEval?.name})`
+          : `¡${winnerNames} gana $${currPot} con ${sd.bestEval?.name}!`,
+        evalBySeat: sd.evalBySeat
+      };
+      playSfx(sd.winnerIds.includes('player') ? 'win' : 'lose');
     }
 
-    setPlayerStack(nextP);
-    setAiStack(nextA);
+    nextSeats = nextSeats.map(s => ({ ...s, eliminated: s.stack <= 0 }));
+    setSeats(nextSeats);
     setHandResult(summary);
     setStatusText(summary.title);
-    finishMatchCheck(nextP, nextA);
+    finishMatchCheck(nextSeats);
   };
 
-  const advanceStreet = ({
-    currStreet,
-    currDeck,
-    currComm,
-    currPot,
-    pStackVal,
-    aStackVal,
-    pCards,
-    aCards
-  }) => {
+  const advanceStreetState = ({ currSeats, currDeck, currComm, currPot, currStreet, currDealerIdx }) => {
+    if (!activeSessionRef.current) return;
+
     if (currStreet === 'river') {
-      resolveShowdown({
-        pCards,
-        aCards,
-        commCards: currComm,
-        currPot,
-        pStackVal,
-        aStackVal
-      });
+      resolveShowdownState({ currSeats, currComm, currPot });
       return;
     }
 
@@ -246,197 +184,375 @@ export const TexasHoldemGame = ({
       nextStreet = 'river';
     }
 
+    const resetSeats = currSeats.map(s => ({ ...s, bet: 0, lastAction: s.folded || s.eliminated ? s.lastAction : '' }));
     setDeck(d);
     setCommunity(nextComm);
     setStreet(nextStreet);
-    setPlayerBet(0);
-    setAiBet(0);
+    setSeats(resetSeats);
+    setCurrentBet(0);
+    setActedIds([]);
     playSfx('flip');
 
-    // If either player is All-In, run out remaining streets automatically
-    if (pStackVal === 0 || aStackVal === 0) {
-      setTurn('ai');
-      setStatusText(`All-In: revelando ${nextStreet.toUpperCase()}...`);
+    const eligibleToBet = resetSeats.filter(s => !s.eliminated && !s.folded && !s.allIn);
+    if (eligibleToBet.length <= 1) {
+      setTurnIdx(-1);
+      setStatusText(`All-In en mesa: revelando ${nextStreet.toUpperCase()}...`);
       timerRef.current = setTimeout(() => {
-        advanceStreet({
-          currStreet: nextStreet,
+        advanceStreetState({
+          currSeats: resetSeats,
           currDeck: d,
           currComm: nextComm,
           currPot,
-          pStackVal,
-          aStackVal,
-          pCards,
-          aCards
+          currStreet: nextStreet,
+          currDealerIdx
         });
       }, 900);
       return;
     }
 
-    setTurn('player');
-    setStatusText(`${nextStreet.toUpperCase()} en mesa — Tu turno`);
+    const firstActor = findNextSeatIdx(resetSeats, currDealerIdx, s => !s.eliminated && !s.folded && !s.allIn);
+    promptSeatTurn({
+      currSeats: resetSeats,
+      currDeck: d,
+      currComm: nextComm,
+      currPot,
+      currBet: 0,
+      currStreet: nextStreet,
+      currActed: [],
+      actorIdx: firstActor,
+      currDealerIdx
+    });
   };
 
-  const triggerAITurn = ({
-    currStreet,
+  const applySeatDecision = ({
+    currSeats,
     currDeck,
     currComm,
     currPot,
-    pStackVal,
-    aStackVal,
-    pBetVal,
-    aBetVal,
-    playerAlreadyActed
+    currBet,
+    currStreet,
+    currActed,
+    actorIdx,
+    action,
+    raiseExtra = 20,
+    currDealerIdx
   }) => {
-    setTurn('ai');
-    setStatusText(`${selectedDiff.botName} está pensando...`);
+    const seat = currSeats[actorIdx];
+    const toCall = Math.max(0, currBet - seat.bet);
+    let nextPot = currPot;
+    let nextBet = currBet;
+    let nextActed = [...currActed];
 
-    timerRef.current = setTimeout(() => {
-      const toCall = Math.max(0, pBetVal - aBetVal);
-      const decision = decideHoldemAIMove({
-        aiCards: aiHand,
-        community: currComm,
-        pot: currPot,
-        toCall,
-        aiStack: aStackVal,
-        difficulty: selectedDiff.id
-      });
-
-      if (decision.action === 'fold' && toCall > 0) {
-        resolveShowdown({
-          pCards: playerHand,
-          aCards: aiHand,
-          commCards: currComm,
-          currPot,
-          pStackVal,
-          aStackVal,
-          foldedBy: 'ai'
-        });
-        return;
+    const updatedSeats = currSeats.map((s, idx) => {
+      if (idx !== actorIdx) return s;
+      if (action === 'fold' && toCall > 0) {
+        return { ...s, folded: true, lastAction: 'Retirado' };
+      }
+      if (action === 'raise' && s.stack > toCall) {
+        const pay = Math.min(s.stack, toCall + Math.max(20, raiseExtra));
+        const newStack = s.stack - pay;
+        const newBet = s.bet + pay;
+        nextPot += pay;
+        if (newBet > currBet) {
+          nextBet = newBet;
+          nextActed = [s.id];
+        } else if (!nextActed.includes(s.id)) {
+          nextActed.push(s.id);
+        }
+        return {
+          ...s,
+          stack: newStack,
+          bet: newBet,
+          allIn: newStack === 0,
+          lastAction: newStack === 0 ? 'All-In' : `Subió $${newBet}`
+        };
       }
 
-      if (decision.action === 'raise' && aStackVal > toCall) {
-        const pay = Math.min(aStackVal, decision.amount || (toCall + 20));
-        const nextAStack = aStackVal - pay;
-        const nextABet = aBetVal + pay;
-        const nextPot = currPot + pay;
+      // check or call
+      const pay = Math.min(s.stack, toCall);
+      const newStack = s.stack - pay;
+      const newBet = s.bet + pay;
+      nextPot += pay;
+      if (!nextActed.includes(s.id)) nextActed.push(s.id);
+      return {
+        ...s,
+        stack: newStack,
+        bet: newBet,
+        allIn: newStack === 0,
+        lastAction: newStack === 0 && pay > 0 ? 'All-In' : pay > 0 ? `Igualó $${newBet}` : 'Pasó'
+      };
+    });
 
-        setAiStack(nextAStack);
-        setAiBet(nextABet);
-        setPot(nextPot);
-        playSfx('coin');
-        setTurn('player');
-        setStatusText(`${selectedDiff.botName} subió a $${nextABet} — Tu turno`);
-        return;
-      }
-
-      // Check or Call
-      const pay = Math.min(aStackVal, toCall);
-      const nextAStack = aStackVal - pay;
-      const nextABet = aBetVal + pay;
-      const nextPot = currPot + pay;
-
-      setAiStack(nextAStack);
-      setAiBet(nextABet);
-      setPot(nextPot);
-      if (pay > 0) playSfx('coin');
-      else playSfx('select');
-
-      if (playerAlreadyActed || nextABet === pBetVal) {
-        advanceStreet({
-          currStreet,
-          currDeck,
-          currComm,
-          currPot: nextPot,
-          pStackVal,
-          aStackVal: nextAStack,
-          pCards: playerHand,
-          aCards: aiHand
-        });
-      } else {
-        setTurn('player');
-      }
-    }, 700);
-  };
-
-  const toCall = Math.max(0, aiBet - playerBet);
-
-  const handleCheckOrCall = () => {
-    if (phase !== 'betting' || turn !== 'player') return;
-    const pay = Math.min(playerStack, toCall);
-    const nextPStack = playerStack - pay;
-    const nextPBet = playerBet + pay;
-    const nextPot = pot + pay;
-
-    setPlayerStack(nextPStack);
-    setPlayerBet(nextPBet);
-    setPot(nextPot);
-    if (pay > 0) playSfx('coin');
+    if (action === 'raise' || toCall > 0) playSfx('coin');
     else playSfx('select');
 
-    // If player called an AI raise/bet (toCall > 0 and not preflop SB vs BB start), street ends!
-    if (toCall > 0 && !(street === 'preflop' && playerBet === SMALL_BLIND && aiBet === BIG_BLIND)) {
-      advanceStreet({
-        currStreet: street,
-        currDeck: deck,
-        currComm: community,
+    setSeats(updatedSeats);
+    setPot(nextPot);
+    setCurrentBet(nextBet);
+    setActedIds(nextActed);
+
+    const remainingInHand = updatedSeats.filter(s => !s.eliminated && !s.folded);
+    if (remainingInHand.length === 1) {
+      resolveShowdownState({
+        currSeats: updatedSeats,
+        currComm,
         currPot: nextPot,
-        pStackVal: nextPStack,
-        aStackVal: aiStack,
-        pCards: playerHand,
-        aCards: aiHand
+        soloWinnerId: remainingInHand[0].id
       });
       return;
     }
 
-    triggerAITurn({
-      currStreet: street,
-      currDeck: deck,
-      currComm: community,
+    const eligibleActors = remainingInHand.filter(s => !s.allIn);
+    const streetClosed =
+      eligibleActors.length === 0 ||
+      (eligibleActors.length === 1 && eligibleActors[0].bet >= nextBet) ||
+      eligibleActors.every(s => s.bet === nextBet && nextActed.includes(s.id));
+
+    if (streetClosed) {
+      advanceStreetState({
+        currSeats: updatedSeats,
+        currDeck,
+        currComm,
+        currPot: nextPot,
+        currStreet,
+        currDealerIdx
+      });
+      return;
+    }
+
+    const nextIdx = findNextSeatIdx(updatedSeats, actorIdx, s => !s.eliminated && !s.folded && !s.allIn);
+    promptSeatTurn({
+      currSeats: updatedSeats,
+      currDeck,
+      currComm,
       currPot: nextPot,
-      pStackVal: nextPStack,
-      aStackVal: aiStack,
-      pBetVal: nextPBet,
-      aBetVal: aiBet,
-      playerAlreadyActed: true
+      currBet: nextBet,
+      currStreet,
+      currActed: nextActed,
+      actorIdx: nextIdx,
+      currDealerIdx
     });
   };
 
-  const handleRaise = (customAmt) => {
-    if (phase !== 'betting' || turn !== 'player' || playerStack <= toCall) return;
-    const desiredExtra = customAmt ?? raiseAmt;
-    const totalPay = Math.min(playerStack, toCall + desiredExtra);
-    const nextPStack = playerStack - totalPay;
-    const nextPBet = playerBet + totalPay;
-    const nextPot = pot + totalPay;
+  const promptSeatTurn = ({
+    currSeats,
+    currDeck,
+    currComm,
+    currPot,
+    currBet,
+    currStreet,
+    currActed,
+    actorIdx,
+    currDealerIdx
+  }) => {
+    if (!activeSessionRef.current || actorIdx === -1) return;
+    const actor = currSeats[actorIdx];
+    setTurnIdx(actorIdx);
 
-    setPlayerStack(nextPStack);
-    setPlayerBet(nextPBet);
-    setPot(nextPot);
-    playSfx('coin');
+    if (!actor.isBot) {
+      const toCallHuman = Math.max(0, currBet - actor.bet);
+      setStatusText(
+        toCallHuman > 0
+          ? `${currStreet.toUpperCase()} — Tu turno ($${toCallHuman} para igualar)`
+          : `${currStreet.toUpperCase()} — Tu turno (Pasar o Subir)`
+      );
+      return;
+    }
 
-    triggerAITurn({
-      currStreet: street,
+    setStatusText(`${actor.name} está pensando...`);
+    timerRef.current = setTimeout(() => {
+      if (!activeSessionRef.current) return;
+      const toCall = Math.max(0, currBet - actor.bet);
+      const move = decideHoldemAIMove({
+        aiCards: actor.hand,
+        community: currComm,
+        pot: currPot,
+        toCall,
+        aiStack: actor.stack,
+        difficulty: selectedDiff.id
+      });
+
+      const raiseDiff = move.action === 'raise'
+        ? Math.max(20, (move.amount || toCall + 20) - toCall)
+        : 0;
+
+      applySeatDecision({
+        currSeats,
+        currDeck,
+        currComm,
+        currPot,
+        currBet,
+        currStreet,
+        currActed,
+        actorIdx,
+        action: move.action,
+        raiseExtra: raiseDiff,
+        currDealerIdx
+      });
+    }, 520);
+  };
+
+  const dealNewHand = (baseSeats, nextDealerPos) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+
+    const alive = baseSeats.filter(s => s.stack > 0);
+    if (baseSeats[0]?.stack <= 0 || alive.length < 2) {
+      finishMatchCheck(baseSeats);
+      return;
+    }
+
+    const d = createEnglishDeck();
+    let freshSeats = baseSeats.map(s => ({
+      ...s,
+      eliminated: s.stack <= 0,
+      folded: s.stack <= 0,
+      allIn: false,
+      bet: 0,
+      lastAction: s.stack <= 0 ? 'Eliminado' : '',
+      hand: s.stack > 0 ? [d.shift(), d.shift()] : []
+    }));
+
+    const dIdx = freshSeats[nextDealerPos]?.stack > 0
+      ? nextDealerPos
+      : findNextSeatIdx(freshSeats, nextDealerPos, s => !s.eliminated);
+    const sbIdx = findNextSeatIdx(freshSeats, dIdx, s => !s.eliminated);
+    const bbIdx = findNextSeatIdx(freshSeats, sbIdx, s => !s.eliminated);
+
+    const sbAmt = Math.min(SMALL_BLIND, freshSeats[sbIdx].stack);
+    freshSeats[sbIdx].stack -= sbAmt;
+    freshSeats[sbIdx].bet = sbAmt;
+    if (freshSeats[sbIdx].stack === 0) freshSeats[sbIdx].allIn = true;
+    freshSeats[sbIdx].lastAction = `SB $${sbAmt}`;
+
+    const bbAmt = Math.min(BIG_BLIND, freshSeats[bbIdx].stack);
+    freshSeats[bbIdx].stack -= bbAmt;
+    freshSeats[bbIdx].bet = bbAmt;
+    if (freshSeats[bbIdx].stack === 0) freshSeats[bbIdx].allIn = true;
+    freshSeats[bbIdx].lastAction = `BB $${bbAmt}`;
+
+    const initPot = sbAmt + bbAmt;
+    const maxBet = Math.max(sbAmt, bbAmt);
+
+    setDeck(d);
+    setSeats(freshSeats);
+    setCommunity([]);
+    setPot(initPot);
+    setCurrentBet(maxBet);
+    setDealerIdx(dIdx);
+    setStreet('preflop');
+    setHandResult(null);
+    setActedIds([]);
+    setPhase('betting');
+    playSfx('deal');
+
+    const firstActor = findNextSeatIdx(freshSeats, bbIdx, s => !s.eliminated && !s.allIn);
+    if (firstActor === -1) {
+      advanceStreetState({
+        currSeats: freshSeats,
+        currDeck: d,
+        currComm: [],
+        currPot: initPot,
+        currStreet: 'preflop',
+        currDealerIdx: dIdx
+      });
+    } else {
+      promptSeatTurn({
+        currSeats: freshSeats,
+        currDeck: d,
+        currComm: [],
+        currPot: initPot,
+        currBet: maxBet,
+        currStreet: 'preflop',
+        currActed: [],
+        actorIdx: firstActor,
+        currDealerIdx: dIdx
+      });
+    }
+  };
+
+  const startMatch = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    const needsRescue = coins < selectedDiff.stake;
+    onChangeCoins((prev) => {
+      const base = prev < selectedDiff.stake ? prev + 500 : prev;
+      return base - selectedDiff.stake;
+    });
+    if (needsRescue) {
+      playSfx('coin');
+      addToast?.('¡Rescate del banco! +500 🪙 para entrar a la mesa.', 'success');
+    }
+
+    const initSeats = [
+      { id: 'player', name: playerName, isBot: false, stack: STARTING_STACK, hand: [], bet: 0, folded: false, allIn: false, eliminated: false, lastAction: '' }
+    ];
+    for (let i = 0; i < botCount; i++) {
+      initSeats.push({
+        id: `bot_${i + 1}`,
+        name: i === 0 ? selectedDiff.botName : EXTRA_BOTS[i - 1],
+        isBot: true,
+        stack: STARTING_STACK,
+        hand: [],
+        bet: 0,
+        folded: false,
+        allIn: false,
+        eliminated: false,
+        lastAction: ''
+      });
+    }
+
+    activeSessionRef.current = true;
+    dealNewHand(initSeats, 0);
+  };
+
+  const toCall = Math.max(0, currentBet - (playerSeat.bet || 0));
+  const isHumanTurn = phase === 'betting' && turnIdx === 0 && !playerSeat.folded && !playerSeat.allIn;
+
+  const handleCheckOrCall = () => {
+    if (!isHumanTurn) return;
+    applySeatDecision({
+      currSeats: seats,
       currDeck: deck,
       currComm: community,
-      currPot: nextPot,
-      pStackVal: nextPStack,
-      aStackVal: aiStack,
-      pBetVal: nextPBet,
-      aBetVal: aiBet,
-      playerAlreadyActed: true
+      currPot: pot,
+      currBet: currentBet,
+      currStreet: street,
+      currActed: actedIds,
+      actorIdx: 0,
+      action: 'call',
+      currDealerIdx: dealerIdx
+    });
+  };
+
+  const handleRaise = (customExtra) => {
+    if (!isHumanTurn || playerSeat.stack <= toCall) return;
+    applySeatDecision({
+      currSeats: seats,
+      currDeck: deck,
+      currComm: community,
+      currPot: pot,
+      currBet: currentBet,
+      currStreet: street,
+      currActed: actedIds,
+      actorIdx: 0,
+      action: 'raise',
+      raiseExtra: customExtra ?? raiseAmt,
+      currDealerIdx: dealerIdx
     });
   };
 
   const handleFold = () => {
-    if (phase !== 'betting' || turn !== 'player') return;
-    resolveShowdown({
-      pCards: playerHand,
-      aCards: aiHand,
-      commCards: community,
+    if (!isHumanTurn) return;
+    applySeatDecision({
+      currSeats: seats,
+      currDeck: deck,
+      currComm: community,
       currPot: pot,
-      pStackVal: playerStack,
-      aStackVal: aiStack,
-      foldedBy: 'player'
+      currBet: currentBet,
+      currStreet: street,
+      currActed: actedIds,
+      actorIdx: 0,
+      action: 'fold',
+      currDealerIdx: dealerIdx
     });
   };
 
@@ -448,7 +564,7 @@ export const TexasHoldemGame = ({
             <div className="rules-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <BookOpen size={22} color="#fbbf24" />
-                <h2 style={{ margin: 0 }}>Texas Hold&rsquo;em Poker (1v1)</h2>
+                <h2 style={{ margin: 0 }}>Texas Hold&rsquo;em Poker</h2>
               </div>
               <button className="ghost-icon-btn" onClick={() => setRulesOpen(false)}><X size={20} /></button>
             </div>
@@ -458,8 +574,8 @@ export const TexasHoldemGame = ({
                 <p>Cada jugador recibe <strong>2 cartas privadas</strong> y comparte <strong>5 comunitarias</strong> (Flop, Turn y River). Arma la mejor mano de 5 cartas.</p>
               </div>
               <div className="rule-card">
-                <h4>Duelo Heads-Up</h4>
-                <p>Empiezas con <strong>$500 fichas</strong> de mesa frente a la IA. Quien deje sin fichas al rival gana la partida y cobra el premio en 🪙.</p>
+                <h4>Mesa Multi-Bot (2 a 6 Jugadores)</h4>
+                <p>Todos arrancan con <strong>$500 fichas</strong>. Elimina a todos los bots de la mesa para ganar el premio mayor escalado en 🪙.</p>
               </div>
             </div>
             <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end' }}>
@@ -486,7 +602,7 @@ export const TexasHoldemGame = ({
                   <h1 className="lobby-title" style={{ margin: 0, fontSize: '2rem' }}>🤠 Texas Hold&rsquo;em</h1>
                 </div>
                 <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '6px' }}>
-                  Póker Heads-Up sin límite con 3 niveles de IA
+                  Póker No-Limit frente a 1 a 5 Bots con 3 niveles de IA
                 </p>
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -499,7 +615,7 @@ export const TexasHoldemGame = ({
             </div>
 
             <div className="section-block">
-              <div className="section-label"><Bot size={15} /> Elige Nivel del Rival</div>
+              <div className="section-label"><Bot size={15} /> Elige Dificultad y Tamaño de Mesa</div>
               <div className="difficulty-grid">
                 {DIFFICULTIES.map((diff) => {
                   const active = difficulty === diff.id;
@@ -521,14 +637,38 @@ export const TexasHoldemGame = ({
                       <p className="diff-desc">{diff.description}</p>
                       <div className="diff-economy">
                         <span>Entrada: <strong>🪙 {diff.stake}</strong></span>
-                        <span style={{ color: '#10b981' }}>Premio: <strong>🪙 {diff.reward}</strong></span>
+                        <span style={{ color: '#10b981' }}>
+                          Premio: <strong>🪙 {Math.round(diff.reward * (1 + (botCount - 1) * 0.45))}</strong>
+                        </span>
                       </div>
                     </motion.button>
                   );
                 })}
               </div>
+
+              <div className="bot-count-selector">
+                <span className="bot-count-label">Jugadores en mesa:</span>
+                <div className="bot-count-pills">
+                  {[
+                    { count: 1, label: '1 Bot (2P)' },
+                    { count: 2, label: '2 Bots (3P)' },
+                    { count: 3, label: '3 Bots (4P)' },
+                    { count: 5, label: '5 Bots (6P)' }
+                  ].map((opt) => (
+                    <button
+                      key={opt.count}
+                      type="button"
+                      className={`bot-count-pill ${botCount === opt.count ? 'active' : ''}`}
+                      onClick={() => setBotCount(opt.count)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <button className="btn btn-emerald" style={{ width: '100%', justifyContent: 'center', marginTop: '12px' }} onClick={startMatch}>
-                <Swords size={18} /> Sentarse a la Mesa (🪙 {selectedDiff.stake})
+                <Swords size={18} /> Sentarse a la Mesa ({1 + botCount}P · 🪙 {selectedDiff.stake} · Premio 🪙 {scaledReward})
               </button>
             </div>
           </motion.div>
@@ -537,16 +677,29 @@ export const TexasHoldemGame = ({
     );
   }
 
+  const botSeats = seats.slice(1);
+  const humanWonMatch = (playerSeat.stack || 0) > 0 && botSeats.every(b => b.stack <= 0);
+
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
       {HoldemRules}
       <div className="game-table">
         <header className="top-bar glass" style={{ borderRadius: 0 }}>
           <div className="top-bar-left">
-            <button className="btn btn-ghost" style={{ padding: '7px 12px' }} onClick={() => setPhase('lobby')}>
+            <button
+              className="btn btn-ghost"
+              style={{ padding: '7px 12px' }}
+              onClick={() => {
+                if (timerRef.current) clearTimeout(timerRef.current);
+                activeSessionRef.current = false;
+                setPhase('lobby');
+              }}
+            >
               <ArrowLeft size={16} /> <span className="hide-xs">Salir</span>
             </button>
-            <strong style={{ color: 'var(--gold)' }}>🤠 Hold&rsquo;em • {selectedDiff.label}</strong>
+            <strong style={{ color: 'var(--gold)' }}>
+              🤠 Hold&rsquo;em • {selectedDiff.label}{botCount > 1 ? ` · ${1 + botCount}P` : ''}
+            </strong>
             <div className="stat-pill coins-pill"><span>🪙</span><strong>{coins}</strong></div>
           </div>
 
@@ -567,14 +720,14 @@ export const TexasHoldemGame = ({
           {phase === 'matchOver' && (
             <motion.div className="modal-backdrop gameover-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
               <motion.div className="modal-card glass gameover-card" initial={{ scale: 0.9 }} animate={{ scale: 1 }}>
-                <div className="gameover-badge"><Trophy size={40} color={aiStack <= 0 ? '#fbbf24' : '#94a3b8'} /></div>
-                <h1 style={{ fontSize: '2.3rem', color: aiStack <= 0 ? '#10b981' : '#ef4444' }}>
-                  {aiStack <= 0 ? '¡GANASTE LA MESA!' : 'SIN FICHAS'}
+                <div className="gameover-badge"><Trophy size={40} color={humanWonMatch ? '#fbbf24' : '#94a3b8'} /></div>
+                <h1 style={{ fontSize: '2.3rem', color: humanWonMatch ? '#10b981' : '#ef4444' }}>
+                  {humanWonMatch ? '¡GANASTE LA MESA!' : 'SIN FICHAS'}
                 </h1>
                 <p style={{ color: 'var(--text-muted)', marginBottom: '16px' }}>
-                  {aiStack <= 0
-                    ? `Eliminaste a ${selectedDiff.botName}. Cobras +${selectedDiff.reward} 🪙`
-                    : `${selectedDiff.botName} se llevó las fichas de esta mesa.`}
+                  {humanWonMatch
+                    ? `Dejaste sin fichas a los ${botCount} bots. Cobras +${scaledReward} 🪙`
+                    : 'Te quedaste sin fichas en esta mesa.'}
                 </p>
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
                   <button className="btn btn-gold" onClick={startMatch}><RotateCcw size={16} /> Jugar Otra</button>
@@ -585,29 +738,47 @@ export const TexasHoldemGame = ({
           )}
         </AnimatePresence>
 
-        <div className="siete-board" style={{ maxWidth: '900px' }}>
-          {/* AI OPPONENT */}
-          <div className="siete-zone glass" style={{ minHeight: '150px' }}>
-            <div className="siete-zone-header">
-              <span>🤖 {selectedDiff.botName} · Fichas: <strong>${aiStack}</strong></span>
-              <span className="count-chip">Apuesta: ${aiBet}</span>
-            </div>
-            <div className="siete-cards-row" style={{ minHeight: '110px' }}>
-              {aiHand.map((c, i) => (
-                <EnglishCard
-                  key={c.id}
-                  card={c}
-                  faceDown={phase === 'betting' || handResult?.winner === 'player' && handResult?.aHandName === 'Se retiró'}
-                  cardBack={equippedBack}
-                  compact={true}
-                  dealIndex={i}
-                />
-              ))}
-            </div>
+        <div className="siete-board" style={{ maxWidth: '1040px' }}>
+          {/* AI OPPONENTS GRID */}
+          <div className={`opponents-grid opponents-count-${Math.min(3, botSeats.length)}`}>
+            {botSeats.map((bot, bIdx) => {
+              const isBotTurn = phase === 'betting' && turnIdx === bIdx + 1;
+              const isWinnerSeat = handResult?.winnerIds?.includes(bot.id);
+              const showCards = phase === 'showdown' && !bot.folded && !bot.eliminated && Object.keys(handResult?.evalBySeat || {}).length > 0;
+              return (
+                <div
+                  key={bot.id}
+                  className={`opponent-card glass ${isBotTurn ? 'turn-active' : ''} ${isWinnerSeat ? 'seat-winner' : ''}`}
+                  style={{ opacity: bot.eliminated || bot.folded ? 0.55 : 1 }}
+                >
+                  <div className="opponent-card-top">
+                    <div className="opponent-badge">
+                      <Bot size={15} color="#fbbf24" />
+                      <strong>{bot.name}{dealerIdx === bIdx + 1 ? ' (D)' : ''}</strong>
+                      <span className="count-chip score-chip">${bot.stack}</span>
+                      {bot.bet > 0 && <span className="count-chip">Ap: ${bot.bet}</span>}
+                    </div>
+                    {bot.lastAction && <span className="count-chip">{bot.lastAction}</span>}
+                  </div>
+                  <div className="siete-cards-row" style={{ minHeight: '78px', gap: '6px' }}>
+                    {bot.hand.map((c, i) => (
+                      <EnglishCard
+                        key={c.id}
+                        card={c}
+                        faceDown={!showCards}
+                        cardBack={equippedBack}
+                        mini={true}
+                        dealIndex={i}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
           {/* COMMUNITY BOARD */}
-          <div className="siete-zone glass" style={{ minHeight: '175px' }}>
+          <div className="siete-zone glass" style={{ minHeight: '165px' }}>
             <div className="siete-zone-header">
               <span>🃏 Mesa ({street.toUpperCase()})</span>
               <span className="siete-pot-pill" style={{ padding: '4px 12px', fontSize: '0.88rem' }}>
@@ -619,20 +790,23 @@ export const TexasHoldemGame = ({
                 <div className="siete-placeholder">Cartas comunitarias aparecerán en el Flop</div>
               ) : (
                 community.map((c, i) => (
-                  <EnglishCard key={c.id} card={c} cardBack={equippedBack} dealIndex={i} />
+                  <EnglishCard key={c.id} card={c} cardBack={equippedBack} compact={true} dealIndex={i} />
                 ))
               )}
             </div>
           </div>
 
           {/* PLAYER HAND */}
-          <div className="siete-zone glass" style={{ minHeight: '165px' }}>
+          <div className={`siete-zone glass ${isHumanTurn ? 'my-turn-glow' : ''}`} style={{ minHeight: '155px' }}>
             <div className="siete-zone-header">
-              <span>🙋 {playerName} · Fichas: <strong>${playerStack}</strong></span>
+              <span>
+                🙋 {playerName}{dealerIdx === 0 ? ' (Dealer)' : ''} · Fichas: <strong>${playerSeat.stack}</strong>
+                {playerSeat.bet > 0 ? ` · En mesa: $${playerSeat.bet}` : ''}
+              </span>
               <span className="count-chip selected-chip">Tu mano: {myBestHand.name}</span>
             </div>
-            <div className="siete-cards-row" style={{ minHeight: '120px' }}>
-              {playerHand.map((c, i) => (
+            <div className="siete-cards-row" style={{ minHeight: '112px' }}>
+              {(playerSeat.hand || []).map((c, i) => (
                 <EnglishCard key={c.id} card={c} cardBack={equippedBack} dealIndex={i} />
               ))}
             </div>
@@ -641,21 +815,21 @@ export const TexasHoldemGame = ({
           {/* ACTIONS */}
           <div className="action-bar glass" style={{ margin: 0 }}>
             {phase === 'showdown' ? (
-              <button className="btn btn-gold" onClick={() => dealNewHand(playerStack, aiStack)}>
+              <button className="btn btn-gold" onClick={() => dealNewHand(seats, (dealerIdx + 1) % seats.length)}>
                 <RotateCcw size={16} /> Siguiente Mano
               </button>
             ) : (
               <>
-                <button className="btn btn-danger-soft" onClick={handleFold} disabled={turn !== 'player'}>
+                <button className="btn btn-danger-soft" onClick={handleFold} disabled={!isHumanTurn || toCall === 0}>
                   Retirarse
                 </button>
-                <button className="btn btn-emerald" onClick={handleCheckOrCall} disabled={turn !== 'player'}>
-                  {toCall > 0 ? `Igualar ($${Math.min(playerStack, toCall)})` : 'Pasar (Check)'}
+                <button className="btn btn-emerald" onClick={handleCheckOrCall} disabled={!isHumanTurn}>
+                  {toCall > 0 ? `Igualar ($${Math.min(playerSeat.stack, toCall)})` : 'Pasar (Check)'}
                 </button>
                 <button
                   className="btn btn-gold"
                   onClick={() => handleRaise(raiseAmt)}
-                  disabled={turn !== 'player' || playerStack <= toCall}
+                  disabled={!isHumanTurn || playerSeat.stack <= toCall}
                 >
                   Subir +${raiseAmt}
                 </button>
@@ -672,10 +846,10 @@ export const TexasHoldemGame = ({
                 </select>
                 <button
                   className="btn btn-amber"
-                  onClick={() => handleRaise(playerStack)}
-                  disabled={turn !== 'player' || playerStack <= toCall}
+                  onClick={() => handleRaise(playerSeat.stack)}
+                  disabled={!isHumanTurn || playerSeat.stack <= toCall}
                 >
-                  All-In (${playerStack})
+                  All-In (${playerSeat.stack})
                 </button>
               </>
             )}

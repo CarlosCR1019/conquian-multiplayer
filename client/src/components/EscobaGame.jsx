@@ -64,16 +64,27 @@ export const EscobaGame = ({
 }) => {
   const [selectedHandId, setSelectedHandId] = useState(null);
   const [selectedTableIds, setSelectedTableIds] = useState([]);
+  const [botCount, setBotCount] = useState(1);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
   const selectedDiff = DIFFICULTIES.find(d => d.id === difficulty) || DIFFICULTIES[1];
+  const scaledReward = Math.round(selectedDiff.reward * (1 + (botCount - 1) * 0.45));
   const diffMeta = getDifficultyMeta(room?.difficulty || difficulty);
 
-  const me = room?.players?.[myId];
-  const opponentId = room ? Object.keys(room.players).find(id => id !== myId) : null;
-  const opponent = opponentId ? room.players[opponentId] : null;
-  const isMyTurn = Boolean(room && room.phase === 'playing' && room.currentTurn === myId && !room.winner);
+  const effectiveMyId = useMemo(() => {
+    if (!room) return myId;
+    if (room.players?.[myId]) return myId;
+    if (room.viewerId && room.players?.[room.viewerId]) return room.viewerId;
+    return null;
+  }, [room, myId]);
+
+  const me = effectiveMyId ? room?.players?.[effectiveMyId] : null;
+  const opponents = useMemo(
+    () => (room ? Object.values(room.players).filter((p) => p.id !== effectiveMyId) : []),
+    [room, effectiveMyId]
+  );
+  const isMyTurn = Boolean(room && effectiveMyId && room.phase === 'playing' && room.currentTurn === effectiveMyId && !room.winner);
 
   const selectedHandCard = useMemo(
     () => (me?.hand || []).find(c => c.id === selectedHandId) || null,
@@ -97,12 +108,13 @@ export const EscobaGame = ({
     const roomId = 'ESC-' + Math.random().toString(36).substring(2, 6).toUpperCase();
     socket.emit(
       'createEscobaRoom',
-      { roomId, playerName, isBotMatch: true, difficulty, playerToken },
+      { roomId, playerName, isBotMatch: true, botCount, difficulty, playerToken },
       (res) => {
         if (res?.success) {
-          localStorage.removeItem('conquian_active_room');
+          localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: true }));
           setRoom(res.room);
-          addToast?.(`Escoba lista contra ${selectedDiff.botName}.`, 'info');
+          const oppLabel = botCount === 1 ? selectedDiff.botName : `${botCount} Bots`;
+          addToast?.(`Escoba lista contra ${oppLabel}.`, 'info');
         } else {
           addToast?.(res?.error || 'No se pudo crear la mesa de Escoba.', 'error');
         }
@@ -144,14 +156,12 @@ export const EscobaGame = ({
   const executeDeal = () => {
     if (!room) return;
     const stake = room.stake || 50;
-    let currentCoins = coins;
-    if (currentCoins < stake) {
-      currentCoins += 500;
-      onChangeCoins(currentCoins);
+    const needsRescue = coins < stake;
+    onChangeCoins((prev) => (prev < stake ? prev + 500 : prev) - stake);
+    if (needsRescue) {
       playSfx('coin');
       addToast?.('¡Sin monedas! El banco te rescató con +500 🪙.', 'success');
     }
-    onChangeCoins(currentCoins - stake);
     onTriggerCoinPopup?.(`-${stake}`);
     setSelectedHandId(null);
     setSelectedTableIds([]);
@@ -335,11 +345,33 @@ export const EscobaGame = ({
                       <p className="diff-desc">{diff.description}</p>
                       <div className="diff-economy">
                         <span>Apuesta: <strong>🪙 {diff.stake}</strong></span>
-                        <span style={{ color: '#10b981' }}>Premio: <strong>🪙 {diff.reward}</strong></span>
+                        <span style={{ color: '#10b981' }}>
+                          Premio: <strong>🪙 {Math.round(diff.reward * (1 + (botCount - 1) * 0.45))}</strong>
+                        </span>
                       </div>
                     </motion.button>
                   );
                 })}
+              </div>
+
+              <div className="bot-count-selector">
+                <span className="bot-count-label">Jugadores en mesa:</span>
+                <div className="bot-count-pills">
+                  {[
+                    { count: 1, label: '1 Bot (2P)' },
+                    { count: 2, label: '2 Bots (3P)' },
+                    { count: 3, label: '3 Bots (4P)' }
+                  ].map((opt) => (
+                    <button
+                      key={opt.count}
+                      type="button"
+                      className={`bot-count-pill ${botCount === opt.count ? 'active' : ''}`}
+                      onClick={() => setBotCount(opt.count)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <button
@@ -348,7 +380,9 @@ export const EscobaGame = ({
                 onClick={createBotMatch}
               >
                 <Bot size={20} />
-                Jugar Escoba vs {selectedDiff.botName} ({selectedDiff.label})
+                {botCount === 1
+                  ? `Jugar Escoba vs ${selectedDiff.botName} (${selectedDiff.label}) · 🪙 ${scaledReward}`
+                  : `Jugar Escoba (${botCount + 1}P) vs ${botCount} Bots · 🪙 ${scaledReward}`}
               </button>
             </div>
 
@@ -378,7 +412,7 @@ export const EscobaGame = ({
   }
 
   // ESCOBA GAME TABLE
-  const isWinner = room.winner === myId;
+  const isWinner = Boolean(effectiveMyId && room.winner === effectiveMyId);
   const isDraw = room.winner === 'empate';
   const breakdownRows = room.scoreBreakdown ? Object.values(room.scoreBreakdown) : [];
 
@@ -397,7 +431,7 @@ export const EscobaGame = ({
               {copiedCode ? <Check size={14} color="#10b981" /> : <Copy size={14} />}
             </button>
             <span className="mode-badge">
-              🧹 Escoba del 15{room.isBotMatch ? ` • ${diffMeta.label}` : ''}
+              🧹 Escoba del 15{room.isBotMatch ? ` • ${diffMeta.label}${(room.botCount || 1) > 1 ? ` · ${room.botCount + 1}P` : ''}` : ''}
             </span>
             <div className="coin-counter-wrap">
               <div className="stat-pill coins-pill"><span>🪙</span><strong>{coins}</strong></div>
@@ -526,7 +560,7 @@ export const EscobaGame = ({
                       </thead>
                       <tbody>
                         {breakdownRows.map((row) => (
-                          <tr key={row.id} className={row.id === myId ? 'my-row' : ''}>
+                          <tr key={row.id} className={row.id === effectiveMyId ? 'my-row' : ''}>
                             <td><strong>{row.name}</strong></td>
                             <td>{row.escobas}</td>
                             <td>{row.sieteDeOros}</td>
@@ -565,30 +599,47 @@ export const EscobaGame = ({
 
         {/* OPPONENT AREA */}
         <section className="opponent-area">
-          <div className="opponent-header">
-            <div className="opponent-badge">
-              {room.isBotMatch ? <Bot size={18} color="#fbbf24" /> : <span className="opp-dot" />}
-              <strong>{opponent ? opponent.name : 'Esperando oponente...'}</strong>
-              {opponent && <span className="count-chip">🧹 {opponent.escobas || 0}</span>}
-              {opponent && <span className="count-chip score-chip">🃏 {opponent.capturedCount || 0} capturadas</span>}
-            </div>
-
-            {opponent && (
-              <div className="opponent-fan">
-                {opponent.hand.map((card, i) => (
-                  <PlayingCard
-                    key={card.id || i}
-                    card={card}
-                    faceDown={!room.winner}
-                    cardBack={equippedBack}
-                    compact={true}
-                    dealIndex={i}
-                    style={{ marginLeft: i === 0 ? 0 : '-30px' }}
-                  />
-                ))}
+          {opponents.length === 0 ? (
+            <div className="opponent-header">
+              <div className="opponent-badge">
+                <span className="opp-dot" />
+                <strong>Esperando oponente...</strong>
               </div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className={`opponents-grid opponents-count-${opponents.length}`}>
+              {opponents.map((opp) => {
+                const isOppTurn = room.phase === 'playing' && !room.winner && room.currentTurn === opp.id;
+                return (
+                  <div key={opp.id} className={`opponent-card glass ${isOppTurn ? 'turn-active' : ''}`}>
+                    <div className="opponent-card-top">
+                      <div className="opponent-badge">
+                        {opp.isBot ? <Bot size={16} color="#fbbf24" /> : <span className="opp-dot" />}
+                        <strong>{opp.name}</strong>
+                        <span className="count-chip">🧹 {opp.escobas || 0}</span>
+                        <span className="count-chip score-chip">🃏 {opp.capturedCount || 0} capturadas</span>
+                      </div>
+                    </div>
+
+                    <div className="opponent-fan">
+                      {opp.hand.map((card, i) => (
+                        <PlayingCard
+                          key={card.id || i}
+                          card={card}
+                          faceDown={!room.winner}
+                          cardBack={equippedBack}
+                          compact={opponents.length === 1}
+                          mini={opponents.length > 1}
+                          dealIndex={i}
+                          style={{ marginLeft: i === 0 ? 0 : opponents.length > 1 ? '-24px' : '-30px' }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* CENTER ESCOBA TABLE */}

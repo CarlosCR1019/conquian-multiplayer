@@ -34,6 +34,8 @@ import { TexasHoldemGame } from './components/TexasHoldemGame';
 import { VideoPokerGame } from './components/VideoPokerGame';
 import { SolitaireGame } from './components/SolitaireGame';
 import { HiLoGame } from './components/HiLoGame';
+import { DominoGame } from './components/DominoGame';
+import { LoteriaGame } from './components/LoteriaGame';
 import { ShopModal } from './components/ShopModal';
 import {
   ConfirmModal,
@@ -85,6 +87,7 @@ function App() {
   const [playerToken] = useState(() => getOrCreatePlayerToken());
   const [roomInput, setRoomInput] = useState('');
   const [difficulty, setDifficulty] = useState(() => localStorage.getItem('conquian_difficulty') || 'medium');
+  const [botCount, setBotCount] = useState(1);
   const [gameMode, setGameMode] = useState(() => localStorage.getItem('conquian_gamemode') || 'classic');
 
   const [coins, setCoins] = useState(() => parseInt(localStorage.getItem('conquian_coins') || '500', 10));
@@ -128,10 +131,15 @@ function App() {
   const xpRef = useRef(xp);
   const prevTurnRef = useRef(null);
   const prevActionIdRef = useRef(null);
+  const roomRef = useRef(null);
 
   useEffect(() => {
     xpRef.current = xp;
   }, [xp]);
+
+  useEffect(() => {
+    roomRef.current = room;
+  }, [room]);
 
   useEffect(() => {
     localStorage.setItem('conquian_theme', theme);
@@ -199,21 +207,37 @@ function App() {
   useEffect(() => {
     const attemptAutoRejoin = () => {
       try {
-        const raw = localStorage.getItem('conquian_active_room');
-        if (!raw) return;
-        const saved = JSON.parse(raw);
-        if (!saved?.roomId || saved.isBotMatch) return;
-        socket.emit('rejoinRoom', { roomId: saved.roomId, playerToken }, (res) => {
+        const hadLiveRoom = Boolean(roomRef.current?.id);
+        let targetRoomId = roomRef.current?.id || null;
+        if (!targetRoomId) {
+          const raw = localStorage.getItem('conquian_active_room');
+          if (raw) {
+            const saved = JSON.parse(raw);
+            if (saved?.roomId) targetRoomId = saved.roomId;
+          }
+        }
+        if (!targetRoomId) return;
+
+        socket.emit('rejoinRoom', { roomId: targetRoomId, playerToken }, (res) => {
           if (res?.success && res.room) {
             setRoom(res.room);
+            setMyId(res.room.viewerId || socket.id);
             setActiveGame(res.room.gameType || 'conquian');
-            addToast(`¡Reconectado a la sala ${saved.roomId}!`, 'success');
+            addToast(`¡Reconectado a la sala ${targetRoomId}!`, 'success');
           } else {
             localStorage.removeItem('conquian_active_room');
+            setRoom(null);
+            setSelectedHandIds([]);
+            setSelectedTableIds([]);
+            setSelectedDiscard(false);
+            if (hadLiveRoom) {
+              addToast('El servidor se reinició o la mesa expiró. Inicia una nueva partida.', 'warning');
+            }
           }
         });
       } catch {
         localStorage.removeItem('conquian_active_room');
+        setRoom(null);
       }
     };
 
@@ -239,18 +263,21 @@ function App() {
     };
 
     const onRoomUpdated = (updatedRoom) => {
+      const activeId = updatedRoom.viewerId && updatedRoom.players?.[updatedRoom.viewerId]
+        ? updatedRoom.viewerId
+        : socket.id;
+      if (activeId) setMyId(activeId);
       setRoom(updatedRoom);
 
-      if (!updatedRoom.isBotMatch && updatedRoom.id && !updatedRoom.winner) {
+      if (updatedRoom.id && !updatedRoom.winner) {
         localStorage.setItem(
           'conquian_active_room',
-          JSON.stringify({ roomId: updatedRoom.id, isBotMatch: false })
+          JSON.stringify({ roomId: updatedRoom.id, isBotMatch: Boolean(updatedRoom.isBotMatch) })
         );
       } else if (updatedRoom.winner) {
         localStorage.removeItem('conquian_active_room');
       }
 
-      const activeId = socket.id;
       const myPlayer = updatedRoom.players?.[activeId];
       if (myPlayer?.hand) {
         const myIds = new Set(myPlayer.hand.map((c) => c.id));
@@ -409,14 +436,15 @@ function App() {
     const roomId = 'BOT-' + Math.random().toString(36).substring(2, 6).toUpperCase();
     socket.emit(
       'createRoom',
-      { roomId, playerName, isBotMatch: true, difficulty, gameMode, playerToken },
+      { roomId, playerName, isBotMatch: true, botCount, difficulty, gameMode, playerToken },
       (res) => {
         if (res?.success) {
-          localStorage.removeItem('conquian_active_room');
+          localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: true }));
           setRoom(res.room);
           setActiveGame('conquian');
           const diffMeta = getDifficultyMeta(difficulty);
-          addToast(`Mesa lista contra ${diffMeta.botName} (${diffMeta.label}).`, 'info');
+          const oppLabel = botCount === 1 ? `${diffMeta.botName} (${diffMeta.label})` : `${botCount} Bots (${diffMeta.label})`;
+          addToast(`Mesa lista contra ${oppLabel}.`, 'info');
         } else {
           addToast(res?.error || 'No se pudo iniciar la mesa vs IA.', 'error');
         }
@@ -453,8 +481,8 @@ function App() {
   };
 
   const leaveRoom = () => {
-    const me = room?.players?.[myId];
-    const isGameStarted = (me?.hand?.length > 0 || room?.table?.length > 0 || room?.tableCards?.length > 0) && !room?.winner;
+    const myPlayer = effectiveMyId ? room?.players?.[effectiveMyId] : null;
+    const isGameStarted = (myPlayer?.hand?.length > 0 || room?.table?.length > 0 || room?.tableCards?.length > 0) && !room?.winner;
     if (isGameStarted) {
       setConfirmState({
         open: true,
@@ -472,16 +500,14 @@ function App() {
   const executeDeal = () => {
     if (!room) return;
     const stake = room.stake || 50;
-    let currentCoins = coins;
+    const needsRescue = coins < stake;
+    setCoins((prev) => (prev < stake ? prev + 500 : prev) - stake);
 
-    if (currentCoins < stake) {
-      currentCoins += 500;
-      setCoins(currentCoins);
+    if (needsRescue) {
       playSfx('coin');
       addToast('¡Sin monedas suficientes! El banco te rescató con +500 🪙.', 'success');
     }
 
-    setCoins(currentCoins - stake);
     triggerCoinPopup(`-${stake}`);
     setSelectedHandIds([]);
     setSelectedTableIds([]);
@@ -493,8 +519,8 @@ function App() {
 
   const dealCards = () => {
     if (!room) return;
-    const me = room.players?.[myId];
-    const isGameStarted = (me?.hand?.length > 0 || room?.table?.length > 0) && !room?.winner;
+    const myPlayer = effectiveMyId ? room.players?.[effectiveMyId] : null;
+    const isGameStarted = (myPlayer?.hand?.length > 0 || room?.table?.length > 0) && !room?.winner;
     if (isGameStarted) {
       setConfirmState({
         open: true,
@@ -570,10 +596,19 @@ function App() {
   };
 
   // Derived table state
-  const me = room?.players?.[myId];
-  const opponentId = room ? Object.keys(room.players).find((id) => id !== myId) : null;
-  const opponent = opponentId ? room.players[opponentId] : null;
-  const isMyTurn = Boolean(room && room.phase === 'playing' && room.currentTurn === myId && !room.winner);
+  const effectiveMyId = useMemo(() => {
+    if (!room) return myId;
+    if (room.players?.[myId]) return myId;
+    if (room.viewerId && room.players?.[room.viewerId]) return room.viewerId;
+    return null;
+  }, [room, myId]);
+
+  const me = effectiveMyId ? room?.players?.[effectiveMyId] : null;
+  const opponents = useMemo(
+    () => (room ? Object.values(room.players).filter((p) => p.id !== effectiveMyId) : []),
+    [room, effectiveMyId]
+  );
+  const isMyTurn = Boolean(room && effectiveMyId && room.phase === 'playing' && room.currentTurn === effectiveMyId && !room.winner);
 
   const sortedHand = useMemo(() => {
     if (!me?.hand) return [];
@@ -581,11 +616,11 @@ function App() {
   }, [me?.hand, sortMode]);
 
   const myTableGroups = useMemo(() => {
-    if (!room?.table) return [];
+    if (!room?.table || !effectiveMyId) return [];
     return room.table
       .map((group, tableIdx) => ({ ...group, tableIdx }))
-      .filter((g) => g.ownerId === myId);
-  }, [room?.table, myId]);
+      .filter((g) => g.ownerId === effectiveMyId);
+  }, [room?.table, effectiveMyId]);
 
   const myTableCardsList = useMemo(() => myTableGroups.flatMap((g) => g.cards), [myTableGroups]);
   const selectedTableCards = useMemo(
@@ -631,18 +666,15 @@ function App() {
   }, [room, isMyTurn, selectedHandCards, selectedDiscard, selectedTableCards.length, topDiscard]);
 
   const matchingExtendIdx = useMemo(() => {
-    if (!singleExtendCandidate || !room?.table) return -1;
+    if (!singleExtendCandidate || !room?.table || !effectiveMyId) return -1;
     return room.table.findIndex((group) => {
-      if (room.gameMode === 'classic' && group.ownerId !== myId) return false;
-      if (room.gameMode === 'sandbox') return group.ownerId === myId;
+      if (room.gameMode === 'classic' && group.ownerId !== effectiveMyId) return false;
+      if (room.gameMode === 'sandbox') return group.ownerId === effectiveMyId;
       return canExtendMeld(group.cards, singleExtendCandidate.card).valid;
     });
-  }, [singleExtendCandidate, room, myId]);
+  }, [singleExtendCandidate, room, effectiveMyId]);
 
   const myTableCount = myTableCardsList.length;
-  const oppTableCount = room?.table && opponentId
-    ? room.table.filter((g) => g.ownerId === opponentId).reduce((sum, g) => sum + g.cards.length, 0)
-    : 0;
 
   // Quick click actions
   const handleDrawFromDeck = () => {
@@ -804,7 +836,7 @@ function App() {
   const toggleHandCardSelection = (cardId) => {
     if (!room) return;
     if (room.phase === 'exchange') {
-      if (!room.exchangeSelections?.[myId]) {
+      if (effectiveMyId && !room.exchangeSelections?.[effectiveMyId]) {
         playSfx('select');
         socket.emit('selectExchangeCard', { roomId: room.id, cardId });
       }
@@ -868,7 +900,6 @@ function App() {
           }}
           onOpenShop={() => setShopOpen(true)}
           equippedTable={equippedTable}
-          onNotifyComingSoon={(title) => addToast(`${title} estará disponible próximamente en el salón.`, 'info')}
         />
       ) : (room?.gameType === 'escoba' || (activeGame === 'escoba' && !room)) ? (
         <EscobaGame
@@ -1014,6 +1045,38 @@ function App() {
           equippedTable={equippedTable}
           addToast={addToast}
         />
+      ) : (activeGame === 'domino' && !room) ? (
+        <DominoGame
+          playerName={playerName}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          coins={coins}
+          onChangeCoins={setCoins}
+          onRecordGameResult={handleRecordGameResult}
+          difficulty={difficulty}
+          onSelectDifficulty={setDifficulty}
+          onOpenShop={() => setShopOpen(true)}
+          onBackToHub={() => setActiveGame('hub')}
+          equippedTable={equippedTable}
+          addToast={addToast}
+        />
+      ) : (activeGame === 'loteria' && !room) ? (
+        <LoteriaGame
+          playerName={playerName}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          coins={coins}
+          onChangeCoins={setCoins}
+          onRecordGameResult={handleRecordGameResult}
+          onOpenShop={() => setShopOpen(true)}
+          onBackToHub={() => setActiveGame('hub')}
+          equippedTable={equippedTable}
+          addToast={addToast}
+        />
       ) : !room ? (
         <Lobby
           playerName={playerName}
@@ -1027,6 +1090,8 @@ function App() {
           xp={xp}
           difficulty={difficulty}
           onSelectDifficulty={setDifficulty}
+          botCount={botCount}
+          onSelectBotCount={setBotCount}
           gameMode={gameMode}
           onSelectGameMode={setGameMode}
           roomInput={roomInput}
@@ -1056,7 +1121,7 @@ function App() {
 
                 <span className="mode-badge">
                   {room.gameMode === 'classic' ? '👑 Clásico' : '🧪 Sandbox'}
-                  {room.isBotMatch ? ` • ${diffMeta.label}` : ''}
+                  {room.isBotMatch ? ` • ${diffMeta.label}${(room.botCount || 1) > 1 ? ` · ${room.botCount + 1}P` : ''}` : ''}
                 </span>
 
                 <div className="coin-counter-wrap">
@@ -1090,7 +1155,7 @@ function App() {
                   >
                     {isMyTurn
                       ? (room.mustDiscard ? '⚠️ Descarta 1 carta' : '✅ TU TURNO')
-                      : (room.aiThinking ? '🤖 IA pensando...' : '⏳ Turno rival')}
+                      : (room.aiThinking ? `🤖 ${room.players?.[room.currentTurn]?.name || 'IA'}...` : '⏳ Turno rival')}
                   </motion.span>
                 )}
 
@@ -1185,7 +1250,7 @@ function App() {
               {room.winner && (
                 <GameOverModal
                   room={room}
-                  myId={myId}
+                  myId={effectiveMyId}
                   xpBefore={xpSnapshot.before}
                   xpAfter={xpSnapshot.after}
                   onPlayAgain={dealCards}
@@ -1194,79 +1259,85 @@ function App() {
               )}
             </AnimatePresence>
 
-            {/* OPPONENT AREA */}
+            {/* OPPONENT AREA (1–3 opponents cleanly separated) */}
             <section className="opponent-area">
-              <div className="opponent-header">
-                <div className="opponent-badge">
-                  {room.isBotMatch ? <Bot size={18} color="#fbbf24" /> : <span className="opp-dot" />}
-                  <strong>{opponent ? opponent.name : 'Esperando oponente...'}</strong>
-                  {opponent?.disconnected && (
-                    <span className="danger-chip">Reconectando...</span>
-                  )}
-                  {opponent && (
-                    <span className="count-chip">{opponent.hand?.length || 0} cartas</span>
-                  )}
-                  {opponent && (
-                    <span className={`count-chip score-chip ${oppTableCount >= 7 ? 'near-win-chip' : ''}`}>
-                      {oppTableCount}/9 en mesa {oppTableCount >= 7 ? '🔥' : ''}
-                    </span>
-                  )}
-                </div>
-
-                {room.aiThinking && (
-                  <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: [0.5, 1, 0.5] }}
-                    transition={{ duration: 1.1, repeat: Infinity }}
-                    className="thinking-badge"
-                  >
-                    Pensando jugada...
-                  </motion.div>
-                )}
-
-                {opponent && (
-                  <div className="opponent-fan">
-                    {opponent.hand.map((card, i) => (
-                      <PlayingCard
-                        key={card.id || i}
-                        card={card}
-                        faceDown={!room.winner}
-                        cardBack={equippedBack}
-                        compact={true}
-                        dealIndex={i}
-                        style={{ marginLeft: i === 0 ? 0 : '-36px' }}
-                      />
-                    ))}
+              {opponents.length === 0 ? (
+                <div className="opponent-header">
+                  <div className="opponent-badge">
+                    <span className="opp-dot" />
+                    <strong>Esperando oponente...</strong>
                   </div>
-                )}
-              </div>
+                </div>
+              ) : (
+                <div className={`opponents-grid opponents-count-${opponents.length}`}>
+                  {opponents.map((opp) => {
+                    const oppMelds = room.table
+                      .map((group, idx) => ({ ...group, tableIdx: idx }))
+                      .filter((g) => g.ownerId === opp.id);
+                    const oppMeldCardsCount = oppMelds.reduce((sum, g) => sum + g.cards.length, 0);
+                    const isOppTurn = room.phase === 'playing' && !room.winner && room.currentTurn === opp.id;
 
-              {/* OPPONENT MELDS */}
-              {room.table.some((g) => g.ownerId !== myId) && (
-                <div className="opponent-melds">
-                  {room.table.map((group, idx) => {
-                    if (group.ownerId === myId) return null;
                     return (
-                      <div
-                        key={`opp-meld-${idx}`}
-                        className={`meld-group opp-meld ${dragOverZone === `table-${idx}` ? 'drop-active' : ''}`}
-                        onDragOver={(e) => handleDragOver(e, `table-${idx}`)}
-                        onDragLeave={handleDragLeave}
-                        onDrop={(e) => handleDrop(e, `table-${idx}`)}
-                      >
-                        <span className="meld-tag">
-                          {group.type === 'tercia' ? 'Tercia' : group.type === 'corrida' ? 'Corrida' : 'Grupo'}
-                        </span>
-                        <div className="meld-cards-row">
-                          {group.cards.map((card) => (
+                      <div key={opp.id} className={`opponent-card glass ${isOppTurn ? 'turn-active' : ''}`}>
+                        <div className="opponent-card-top">
+                          <div className="opponent-badge">
+                            {opp.isBot ? <Bot size={16} color="#fbbf24" /> : <span className="opp-dot" />}
+                            <strong>{opp.name}</strong>
+                            {opp.disconnected && <span className="danger-chip">Reconectando...</span>}
+                            <span className="count-chip">{opp.hand?.length || 0} cartas</span>
+                            <span className={`count-chip score-chip ${oppMeldCardsCount >= 7 ? 'near-win-chip' : ''}`}>
+                              {oppMeldCardsCount}/9 en mesa {oppMeldCardsCount >= 7 ? '🔥' : ''}
+                            </span>
+                          </div>
+
+                          {isOppTurn && room.aiThinking && (
+                            <span className="thinking-badge">Pensando...</span>
+                          )}
+                        </div>
+
+                        <div className="opponent-fan">
+                          {opp.hand.map((card, i) => (
                             <PlayingCard
-                              key={card.id}
+                              key={card.id || i}
                               card={card}
-                              compact={true}
-                              onDragStart={(e) => handleDragStart(e, card, `table-${idx}`)}
+                              faceDown={!room.winner}
+                              cardBack={equippedBack}
+                              compact={opponents.length === 1}
+                              mini={opponents.length > 1}
+                              dealIndex={i}
+                              style={{ marginLeft: i === 0 ? 0 : opponents.length > 1 ? '-26px' : '-34px' }}
                             />
                           ))}
                         </div>
+
+                        {oppMelds.length > 0 && (
+                          <div className="opponent-melds">
+                            {oppMelds.map((group) => (
+                              <div
+                                key={`opp-meld-${group.tableIdx}`}
+                                className={`meld-group opp-meld ${dragOverZone === `table-${group.tableIdx}` ? 'drop-active' : ''}`}
+                                onDragOver={(e) => handleDragOver(e, `table-${group.tableIdx}`)}
+                                onDragLeave={handleDragLeave}
+                                onDrop={(e) => handleDrop(e, `table-${group.tableIdx}`)}
+                              >
+                                <span className="meld-tag">
+                                  {group.type === 'tercia' ? 'Tercia' : group.type === 'corrida' ? 'Corrida' : 'Grupo'}
+                                </span>
+                                <div className="meld-cards-row">
+                                  {group.cards.map((card) => (
+                                    <PlayingCard
+                                      key={card.id}
+                                      card={card}
+                                      compact={opponents.length === 1}
+                                      mini={opponents.length > 1}
+                                      onDragStart={(e) => handleDragStart(e, card, `table-${group.tableIdx}`)}
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1588,10 +1659,10 @@ function App() {
                   animate={{ opacity: 1, y: 0 }}
                   className="exchange-banner"
                 >
-                  {!room.exchangeSelections?.[myId] ? (
-                    <span>🔄 <strong>Intercambio inicial:</strong> Toca 1 carta de tu mano para pasarla al rival</span>
+                  {effectiveMyId && !room.exchangeSelections?.[effectiveMyId] ? (
+                    <span>🔄 <strong>Intercambio inicial:</strong> Toca 1 carta de tu mano para pasarla a la derecha</span>
                   ) : (
-                    <span>⏳ Carta elegida. Esperando al oponente...</span>
+                    <span>⏳ Carta elegida. Esperando al resto de la mesa...</span>
                   )}
                 </motion.div>
               )}
@@ -1600,7 +1671,7 @@ function App() {
                 <AnimatePresence>
                   {sortedHand.map((card, i) => {
                     const isSelectedForExchange =
-                      room.phase === 'exchange' && room.exchangeSelections?.[myId] === card.id;
+                      room.phase === 'exchange' && Boolean(effectiveMyId && room.exchangeSelections?.[effectiveMyId] === card.id);
                     const isSelected = selectedHandIds.includes(card.id) || isSelectedForExchange;
                     const mid = (sortedHand.length - 1) / 2;
                     const fanAngle = sortedHand.length > 1 ? (i - mid) * 1.6 : 0;
@@ -1614,7 +1685,7 @@ function App() {
                         fanAngle={fanAngle}
                         disabled={
                           room.phase === 'exchange' &&
-                          Boolean(room.exchangeSelections?.[myId]) &&
+                          Boolean(effectiveMyId && room.exchangeSelections?.[effectiveMyId]) &&
                           !isSelectedForExchange
                         }
                         style={{
