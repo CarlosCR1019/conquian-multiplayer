@@ -9,6 +9,7 @@ import {
   Globe,
   LogIn,
   Moon,
+  Music,
   Palette,
   ShieldCheck,
   Sparkles,
@@ -167,6 +168,7 @@ export const GameHub = ({
   onOpenGuide,
   onOpenGuidesCenter,
   onOpenShop,
+  onOpenMusic,
   equippedTable = 'emerald'
 }) => {
   const [tempName, setTempName] = useState(playerName || '');
@@ -312,6 +314,16 @@ export const GameHub = ({
               <button className="icon-btn" onClick={onOpenShop} title="Boutique VIP de Reversos y Tapetes">
                 <Palette size={18} color="#fbbf24" />
                 <span className="hide-xs">Tienda</span>
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                data-music-trigger="true"
+                onClick={onOpenMusic}
+                title="Música Lounge Casino VIP"
+              >
+                <Music size={18} color="#f5d061" />
+                <span className="hide-xs">Música</span>
               </button>
               <button className="icon-btn" onClick={onToggleMute} title={muted ? 'Activar Sonido' : 'Silenciar'}>
                 {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}

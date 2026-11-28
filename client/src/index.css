@@ -2048,6 +2048,10 @@ button,
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  width: 100%;
+  min-width: 0;
   font-weight: 700;
 }
 .siete-cards-row {
@@ -2630,15 +2634,19 @@ button,
   background: rgba(251, 191, 36, 0.14);
 }
 
-/* Dominó Mexicano */
+/* Dominó Mexicano — Lujo Marfil & Latón */
 .domino-board {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 16px 8px;
-  min-height: 110px;
+  padding: 18px 14px;
+  min-height: 120px;
+  border-radius: 18px;
+  background: radial-gradient(circle at center, rgba(6, 78, 59, 0.28), rgba(3, 18, 13, 0.56));
+  border: 1px solid rgba(212, 168, 83, 0.28);
+  box-shadow: inset 0 6px 20px rgba(0, 0, 0, 0.45), 0 8px 18px rgba(0, 0, 0, 0.25);
 }
 .domino-hand-row {
   display: flex;
@@ -2647,43 +2655,57 @@ button,
   gap: 10px;
   padding: 6px 0;
 }
+.domino-hand-rack {
+  background: linear-gradient(180deg, rgba(69, 26, 3, 0.88), rgba(36, 12, 2, 0.94));
+  border: 1.5px solid rgba(245, 208, 97, 0.38);
+  border-radius: 16px;
+  padding: 14px 12px 16px;
+  box-shadow: inset 0 2px 6px rgba(255, 232, 179, 0.14), 0 10px 20px rgba(0, 0, 0, 0.48);
+}
 .domino-tile {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  background: linear-gradient(155deg, #fffdf9, #e2e8f0);
-  border: 2px solid #cbd5e1;
-  border-radius: 10px;
+  background: linear-gradient(160deg, #fffdf8 0%, #f5efe0 58%, #e4d8c0 100%);
+  border: 1.5px solid #d6c5a3;
+  border-radius: 11px;
   padding: 4px;
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+  box-shadow:
+    0 5px 0 #b8a483,
+    0 8px 16px rgba(0, 0, 0, 0.42),
+    inset 0 1px 1px rgba(255, 255, 255, 0.95);
   cursor: pointer;
-  transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
 .domino-tile.vertical {
   flex-direction: column;
-  width: 44px;
-  height: 84px;
+  width: 48px;
+  height: 90px;
 }
 .domino-tile.horizontal {
   flex-direction: row;
-  width: 84px;
-  height: 44px;
+  width: 90px;
+  height: 48px;
 }
 .domino-tile.compact.vertical {
-  width: 38px;
-  height: 70px;
+  width: 40px;
+  height: 74px;
 }
 .domino-tile.compact.horizontal {
-  width: 70px;
-  height: 38px;
+  width: 74px;
+  height: 40px;
 }
 .domino-tile:disabled {
   cursor: default;
-  opacity: 0.78;
+  opacity: 0.88;
 }
 .domino-tile.playable {
   border-color: #10b981;
-  box-shadow: 0 0 14px rgba(16, 185, 129, 0.45);
+  box-shadow:
+    0 5px 0 #047857,
+    0 0 16px rgba(16, 185, 129, 0.52),
+    inset 0 1px 1px rgba(255, 255, 255, 0.95);
   opacity: 1;
 }
 .domino-tile.playable:hover {
@@ -2691,21 +2713,42 @@ button,
 }
 .domino-tile.selected {
   border-color: #fbbf24;
-  transform: translateY(-8px);
-  box-shadow: 0 0 18px rgba(251, 191, 36, 0.65);
+  transform: translateY(-9px);
+  box-shadow:
+    0 6px 0 #b45309,
+    0 0 22px rgba(251, 191, 36, 0.72),
+    inset 0 1px 1px rgba(255, 255, 255, 0.98);
 }
 .domino-divider {
-  background: #64748b;
-  opacity: 0.55;
+  position: relative;
   flex-shrink: 0;
+  border-radius: 999px;
 }
 .domino-tile.vertical .domino-divider {
   width: 82%;
-  height: 2px;
+  height: 2.5px;
+  background: linear-gradient(90deg, #9a7b4f, #d4a853, #9a7b4f);
 }
 .domino-tile.horizontal .domino-divider {
-  width: 2px;
+  width: 2.5px;
   height: 82%;
+  background: linear-gradient(180deg, #9a7b4f, #d4a853, #9a7b4f);
+}
+.domino-spinner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fef08a, #d97706 70%, #78350f 100%);
+  border: 1px solid #92400e;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.42);
+}
+.domino-tile.compact .domino-spinner {
+  width: 6px;
+  height: 6px;
 }
 .domino-half {
   flex: 1;
@@ -2717,14 +2760,14 @@ button,
 }
 .domino-pips {
   display: grid;
-  grid-template-columns: repeat(3, 6px);
-  grid-template-rows: repeat(3, 6px);
+  grid-template-columns: repeat(3, 6.5px);
+  grid-template-rows: repeat(3, 6.5px);
   gap: 3px;
 }
 .domino-tile.compact .domino-pips {
-  grid-template-columns: repeat(3, 5px);
-  grid-template-rows: repeat(3, 5px);
-  gap: 2px;
+  grid-template-columns: repeat(3, 5.5px);
+  grid-template-rows: repeat(3, 5.5px);
+  gap: 2.2px;
 }
 .domino-pip {
   width: 100%;
@@ -2732,26 +2775,40 @@ button,
   border-radius: 50%;
 }
 .domino-pip.on {
-  background: #0f172a;
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.25);
+  background: radial-gradient(circle at 35% 30%, #334155, #0f172a 85%);
+  box-shadow: inset 0 1.5px 2px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.72);
 }
-.domino-pip.on.pip-v1 { background: #dc2626; }
-.domino-pip.on.pip-v2 { background: #2563eb; }
-.domino-pip.on.pip-v3 { background: #059669; }
-.domino-pip.on.pip-v4 { background: #d97706; }
-.domino-pip.on.pip-v5 { background: #7c3aed; }
-.domino-pip.on.pip-v6 { background: #0f172a; }
+.domino-pip.on.pip-v1 { background: radial-gradient(circle at 35% 30%, #f87171, #dc2626 70%, #7f1d1d 100%); }
+.domino-pip.on.pip-v2 { background: radial-gradient(circle at 35% 30%, #60a5fa, #2563eb 70%, #1e3a8a 100%); }
+.domino-pip.on.pip-v3 { background: radial-gradient(circle at 35% 30%, #34d399, #059669 70%, #064e3b 100%); }
+.domino-pip.on.pip-v4 { background: radial-gradient(circle at 35% 30%, #fbbf24, #d97706 70%, #78350f 100%); }
+.domino-pip.on.pip-v5 { background: radial-gradient(circle at 35% 30%, #c084fc, #7c3aed 70%, #4c1d95 100%); }
+.domino-pip.on.pip-v6 { background: radial-gradient(circle at 35% 30%, #334155, #0f172a 80%, #020617 100%); }
 .domino-back-fan {
   display: flex;
-  gap: 4px;
+  gap: 5px;
   flex-wrap: wrap;
 }
-.domino-back-pip {
-  width: 14px;
-  height: 26px;
-  border-radius: 4px;
-  background: linear-gradient(135deg, #1e293b, #334155);
-  border: 1px solid rgba(251, 191, 36, 0.45);
+.domino-back-tile {
+  position: relative;
+  width: 16px;
+  height: 30px;
+  border-radius: 5px;
+  background: linear-gradient(155deg, #1e293b, #0f172a);
+  border: 1.5px solid rgba(245, 208, 97, 0.58);
+  box-shadow: 0 2px 0 #020617, inset 0 0 0 2px rgba(245, 208, 97, 0.14);
+}
+.domino-back-tile::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: #f5d061;
+  border-radius: 1px;
+  opacity: 0.75;
 }
 .domino-side-picker {
   display: flex;
@@ -2766,7 +2823,7 @@ button,
   font-size: 0.88rem;
 }
 
-/* Lotería Mexicana */
+/* Lotería Mexicana — Litografía Tradicional */
 .loteria-lobby-grid {
   display: grid;
   grid-template-columns: 1.15fr 1fr;
@@ -2788,9 +2845,9 @@ button,
   width: 100%;
   max-width: 1080px;
   margin: 0 auto;
-  padding: 14px 18px 24px;
+  padding: 14px 18px 28px;
   display: grid;
-  grid-template-columns: 320px 1fr;
+  grid-template-columns: 320px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -2798,44 +2855,92 @@ button,
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
+  width: 100%;
 }
 .loteria-caller,
 .loteria-bots-panel,
 .loteria-main {
   padding: 16px;
+  min-width: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
+.loteria-claim-bar {
+  margin: 12px 0 0;
+  scroll-margin-bottom: 72px;
+}
+.loteria-claim-bar .btn {
+  font-size: 1.04rem;
+  padding: 11px 22px;
+}
 .loteria-called-card {
+  position: relative;
+  width: 100%;
   border-radius: 16px;
-  border: 3px solid;
-  padding: 16px 14px;
+  border: 3px solid var(--card-accent, #9a3412);
+  background: linear-gradient(165deg, #fffdf5 0%, #f6e7c8 100%);
+  padding: 14px 14px 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 6px;
-  color: #0f172a;
-  box-shadow: 0 12px 24px -10px rgba(0, 0, 0, 0.5);
+  gap: 8px;
+  color: #1e1b18;
+  box-shadow:
+    0 14px 28px -8px rgba(0, 0, 0, 0.56),
+    inset 0 0 0 4px var(--card-bg, #fff7ed);
 }
 .loteria-card-id {
   align-self: flex-start;
   font-weight: 800;
   font-size: 0.85rem;
+  line-height: 1;
 }
-.loteria-card-emoji {
-  font-size: 3.1rem;
-  line-height: 1.1;
+.loteria-art-canvas {
+  width: 132px;
+  height: 132px;
+  border-radius: 12px;
+  background: var(--loteria-bg, #fff7ed);
+  border: 1.5px solid rgba(120, 53, 15, 0.25);
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+.loteria-art-canvas.compact {
+  width: 100%;
+  height: 62px;
+  padding: 3px;
+  border-radius: 8px;
+}
+.loteria-tabla.mini .loteria-art-canvas.compact {
+  height: 44px;
+}
+.loteria-art-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 .loteria-card-title {
   font-family: 'Cinzel', serif;
-  font-size: 1.2rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  width: 100%;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(255, 251, 240, 0.92);
+  border: 1px solid rgba(120, 53, 15, 0.2);
 }
 .loteria-card-verso {
   font-size: 0.78rem;
   font-style: italic;
-  color: #334155;
+  color: #44403c;
 }
 .loteria-history {
   display: flex;
@@ -2865,26 +2970,31 @@ button,
 }
 .loteria-cell {
   position: relative;
-  border-radius: 10px;
-  border: 2px solid;
-  padding: 8px 4px;
-  min-height: 88px;
+  border-radius: 11px;
+  border: 2px solid var(--card-accent, #9a3412);
+  background: linear-gradient(165deg, #fffdf6 0%, #f5e6c8 100%);
+  padding: 16px 5px 5px;
+  min-height: 106px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 3px;
-  color: #0f172a;
+  justify-content: space-between;
+  gap: 4px;
+  color: #1e1b18;
   font-family: 'Outfit', sans-serif;
+  box-shadow:
+    0 4px 10px rgba(0, 0, 0, 0.32),
+    inset 0 0 0 2px rgba(255, 255, 255, 0.55);
   cursor: pointer;
   transition: transform 0.14s, box-shadow 0.14s;
 }
 .loteria-tabla.mini .loteria-cell {
-  min-height: 68px;
-  padding: 6px 3px;
+  min-height: 76px;
+  padding: 13px 3px 4px;
+  gap: 2px;
 }
 .loteria-cell.called-hint {
-  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.75);
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.85), 0 6px 14px rgba(0, 0, 0, 0.4);
   animation: loteriaPulse 1.3s ease-in-out infinite;
 }
 .loteria-cell.marked {
@@ -2894,21 +3004,31 @@ button,
   position: absolute;
   top: 4px;
   left: 6px;
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   font-weight: 800;
-}
-.loteria-cell-emoji {
-  font-size: 1.8rem;
   line-height: 1;
-}
-.loteria-tabla.mini .loteria-cell-emoji {
-  font-size: 1.35rem;
+  z-index: 2;
 }
 .loteria-cell-name {
-  font-size: 0.72rem;
+  font-family: 'Cinzel', serif;
+  font-size: 0.66rem;
   font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
   text-align: center;
   line-height: 1.1;
+  width: 100%;
+  padding: 2px 3px;
+  border-radius: 4px;
+  background: rgba(255, 251, 240, 0.9);
+  border-top: 1px solid rgba(120, 53, 15, 0.18);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.loteria-tabla.mini .loteria-cell-name {
+  font-size: 0.54rem;
+  padding: 1px 2px;
 }
 .loteria-bean {
   position: absolute;
@@ -2916,10 +3036,19 @@ button,
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 2.35rem;
-  background: rgba(15, 23, 42, 0.32);
-  border-radius: 8px;
-  text-shadow: 0 3px 8px rgba(0, 0, 0, 0.65);
+  background: rgba(15, 23, 42, 0.26);
+  backdrop-filter: blur(1px);
+  border-radius: 9px;
+  z-index: 3;
+}
+.loteria-bean-svg {
+  width: 50px;
+  height: 50px;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.55));
+}
+.loteria-tabla.mini .loteria-bean-svg {
+  width: 34px;
+  height: 34px;
 }
 @keyframes loteriaPulse {
   0%, 100% { transform: scale(1); }
@@ -3452,7 +3581,11 @@ button,
   .bj-seats-grid.two,
   .bj-seats-grid.multi,
   .site-footer {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .loteria-layout,
+  .loteria-lobby-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
   .vp-paytable {
     grid-template-columns: 1fr 1fr;
@@ -3633,28 +3766,72 @@ button,
   }
   .domino-board {
     gap: 5px;
-    padding: 10px 4px;
+    padding: 12px 6px;
+  }
+  .domino-hand-rack {
+    padding: 10px 8px 12px;
   }
   .domino-tile.vertical {
-    width: 34px;
-    height: 64px;
+    width: 36px;
+    height: 68px;
   }
   .domino-tile.horizontal {
-    width: 64px;
-    height: 34px;
+    width: 68px;
+    height: 36px;
+  }
+  .domino-pips {
+    grid-template-columns: repeat(3, 5px);
+    grid-template-rows: repeat(3, 5px);
+    gap: 2px;
+  }
+  .domino-spinner {
+    width: 6px;
+    height: 6px;
+  }
+  .loteria-layout {
+    padding: 10px 10px 76px;
+  }
+  .loteria-caller,
+  .loteria-bots-panel,
+  .loteria-main {
+    padding: 12px;
+  }
+  .loteria-claim-bar {
+    margin: 2px 0 6px;
+    padding: 6px 8px;
+  }
+  .loteria-claim-bar .btn {
+    width: 100%;
+    font-size: 0.96rem;
+    padding: 10px 14px;
   }
   .loteria-tabla {
     gap: 5px;
   }
   .loteria-cell {
-    min-height: 70px;
-    padding: 5px 2px;
+    min-height: 82px;
+    padding: 14px 3px 4px;
   }
-  .loteria-cell-emoji {
-    font-size: 1.45rem;
+  .loteria-tabla.mini .loteria-cell {
+    min-height: 64px;
+    padding: 12px 2px 3px;
+  }
+  .loteria-art-canvas {
+    width: 104px;
+    height: 104px;
+  }
+  .loteria-art-canvas.compact {
+    height: 46px;
+  }
+  .loteria-tabla.mini .loteria-art-canvas.compact {
+    height: 36px;
   }
   .loteria-cell-name {
-    font-size: 0.64rem;
+    font-size: 0.56rem;
+  }
+  .loteria-bean-svg {
+    width: 38px;
+    height: 38px;
   }
   .loteria-called-card {
     padding: 10px 12px;
@@ -3760,5 +3937,264 @@ button,
   }
   .hand-container.conquian-hand > .playing-card:not(:first-child) {
     margin-left: -31px;
+  }
+}
+
+/* Lounge Music VIP Dock */
+.lounge-music-dock {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 920;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.lounge-music-fab {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(245, 208, 97, 0.55);
+  background: radial-gradient(circle at 30% 25%, rgba(28, 38, 34, 0.96), rgba(9, 14, 12, 0.98));
+  color: #f5d061;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.52), 0 0 14px rgba(212, 168, 83, 0.2);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.lounge-music-fab:hover {
+  transform: translateY(-2px);
+  border-color: #f5d061;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6), 0 0 20px rgba(245, 208, 97, 0.35);
+}
+
+.lounge-music-fab.playing {
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.52), 0 0 18px rgba(16, 185, 129, 0.28);
+}
+
+.music-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 16px;
+}
+
+.music-eq i {
+  display: block;
+  width: 3px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, #fef08a, #d4a853);
+  animation: musicBarBounce 0.9s ease-in-out infinite;
+}
+
+.music-eq i:nth-child(1) {
+  height: 8px;
+  animation-delay: 0s;
+}
+
+.music-eq i:nth-child(2) {
+  height: 15px;
+  animation-delay: 0.22s;
+}
+
+.music-eq i:nth-child(3) {
+  height: 11px;
+  animation-delay: 0.44s;
+}
+
+@keyframes musicBarBounce {
+  0%, 100% { transform: scaleY(0.45); opacity: 0.78; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
+.spin-slow {
+  animation: spinSlow 6s linear infinite;
+}
+
+.lounge-music-popover {
+  width: min(306px, calc(100vw - 24px));
+  padding: 14px;
+  border-radius: 16px;
+  background: linear-gradient(160deg, rgba(14, 21, 18, 0.97), rgba(8, 12, 10, 0.98));
+  border: 1px solid rgba(245, 208, 97, 0.36);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  backdrop-filter: blur(14px);
+}
+
+.lounge-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.lounge-popover-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #f5d061;
+}
+
+.lounge-popover-title strong {
+  display: block;
+  font-size: 0.86rem;
+  color: #f8fafc;
+}
+
+.lounge-popover-title span {
+  display: block;
+  font-size: 0.68rem;
+  color: #94a3b8;
+}
+
+.lounge-play-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 208, 97, 0.45);
+  background: rgba(245, 208, 97, 0.14);
+  color: #fef08a;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lounge-play-pill.playing {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(52, 211, 153, 0.5);
+  color: #a7f3d0;
+}
+
+.lounge-muted-banner {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.72rem;
+  color: #fde68a;
+}
+
+.lounge-muted-banner button {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: none;
+  background: #f59e0b;
+  color: #0f172a;
+  font-size: 0.7rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.lounge-track-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.lounge-track-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: #e2e8f0;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.lounge-track-item:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.lounge-track-item.active {
+  background: linear-gradient(135deg, rgba(212, 168, 83, 0.2), rgba(16, 185, 129, 0.1));
+  border-color: rgba(245, 208, 97, 0.5);
+}
+
+.lounge-track-meta strong {
+  display: block;
+  font-size: 0.8rem;
+  color: #f8fafc;
+}
+
+.lounge-track-meta span {
+  display: block;
+  font-size: 0.68rem;
+  color: #94a3b8;
+}
+
+.lounge-track-bpm {
+  flex-shrink: 0;
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(245, 208, 97, 0.12);
+  color: #f5d061;
+  border: 1px solid rgba(245, 208, 97, 0.28);
+}
+
+.lounge-vol-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.lounge-vol-mute {
+  background: transparent;
+  border: none;
+  color: #cbd5e1;
+  cursor: pointer;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.lounge-vol-slider {
+  flex: 1;
+  accent-color: #d4a853;
+  cursor: pointer;
+}
+
+.lounge-vol-pct {
+  width: 34px;
+  text-align: right;
+  font-size: 0.72rem;
+  color: #cbd5e1;
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .lounge-music-dock {
+    right: 10px;
+    bottom: 10px;
+  }
+  .lounge-music-fab {
+    width: 38px;
+    height: 38px;
   }
 }

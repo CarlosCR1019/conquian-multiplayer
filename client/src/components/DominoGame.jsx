@@ -82,7 +82,9 @@ const DominoTileView = ({
     className={`domino-tile ${horizontal ? 'horizontal' : 'vertical'} ${selected ? 'selected' : ''} ${playable ? 'playable' : ''} ${compact ? 'compact' : ''}`}
   >
     <DominoHalf pips={tile.left} />
-    <span className="domino-divider" />
+    <span className="domino-divider">
+      <span className="domino-spinner" />
+    </span>
     <DominoHalf pips={tile.right} />
   </motion.button>
 );
@@ -497,7 +499,7 @@ export const DominoGame = ({
 
   if (isOnline && onlineRoom.phase === 'lobby') {
     return (
-      <div className="app-container" data-theme={theme} data-table={equippedTable}>
+      <div className="app-container casino-hub-shell" data-theme={theme} data-table={equippedTable}>
         <OnlineWaitingRoom
           room={onlineRoom}
           myId={myId}
@@ -516,7 +518,7 @@ export const DominoGame = ({
 
   if (!isOnline && phase === 'lobby') {
     return (
-      <div className="app-container" data-theme={theme} data-table={equippedTable}>
+      <div className="app-container casino-hub-shell" data-theme={theme} data-table={equippedTable}>
         {DominoRules}
         <div className="lobby lobby-scrollable">
           <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="lobby-dashboard glass">
@@ -777,7 +779,7 @@ export const DominoGame = ({
                   </div>
                   <div className="domino-back-fan">
                     {Array.from({ length: count }, (_, i) => (
-                      <span key={i} className="domino-back-pip" />
+                      <span key={i} className="domino-back-tile" />
                     ))}
                   </div>
                 </div>
@@ -851,7 +853,7 @@ export const DominoGame = ({
               Tus Fichas ({selfSeat.name}) — {(selfSeat.hand || []).length} fichas ({sumDominoPips(selfSeat.hand || [])} pts)
             </h3>
           </div>
-          <div className="domino-hand-row">
+          <div className="domino-hand-row domino-hand-rack">
             {(selfSeat.hand || []).map((tile) => {
               const sides = getPlayableDominoSides(tile, activeChain);
               const canPlay = isMyTurn && sides.length > 0;

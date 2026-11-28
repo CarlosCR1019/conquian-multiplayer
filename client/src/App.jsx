@@ -23,7 +23,8 @@ import {
   Zap
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { playSfx, isMuted as getInitialMuted, toggleMute as toggleAudioMute } from './audio';
+import { ensureMusicStarted, playSfx, isMuted as getInitialMuted, subscribeAudioState, toggleMute as toggleAudioMute } from './audio';
+import { LoungeMusicDock } from './components/LoungeMusicDock';
 import { PlayingCard } from './components/PlayingCard';
 import { GameHub } from './components/GameHub';
 import { Lobby } from './components/Lobby';
@@ -144,6 +145,7 @@ function App() {
   const [meldStamp, setMeldStamp] = useState(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
+  const [musicDockOpenRequest, setMusicDockOpenRequest] = useState(0);
   const [confirmState, setConfirmState] = useState({ open: false });
   const [coinPopup, setCoinPopup] = useState(null);
   const [xpSnapshot, setXpSnapshot] = useState({ before: 0, after: 0 });
@@ -212,6 +214,20 @@ function App() {
   useEffect(() => {
     localStorage.setItem('conquian_table', equippedTable);
   }, [equippedTable]);
+
+  useEffect(() => {
+    const unlockMusic = () => {
+      ensureMusicStarted();
+    };
+    window.addEventListener('pointerdown', unlockMusic, { once: true, passive: true });
+    window.addEventListener('keydown', unlockMusic, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockMusic);
+      window.removeEventListener('keydown', unlockMusic);
+    };
+  }, []);
+
+  useEffect(() => subscribeAudioState((next) => setMuted(next.muted)), []);
 
   const addToast = useCallback((message, type = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1046,6 +1062,10 @@ function App() {
             setActiveGame('guides');
           }}
           onOpenShop={() => setShopOpen(true)}
+          onOpenMusic={() => {
+            ensureMusicStarted();
+            setMusicDockOpenRequest((n) => n + 1);
+          }}
           equippedTable={equippedTable}
         />
       ) : (room?.gameType === 'escoba' || (activeGame === 'escoba' && !room)) ? (
@@ -1960,6 +1980,7 @@ function App() {
           </div>
         </div>
       )}
+      <LoungeMusicDock dockOpenExternal={musicDockOpenRequest} />
     </>
   );
 }

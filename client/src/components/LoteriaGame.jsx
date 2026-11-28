@@ -20,6 +20,7 @@ import {
   X
 } from 'lucide-react';
 import { playSfx } from '../audio';
+import { LoteriaArtwork, LoteriaBeanStamp } from './LoteriaCardArt';
 import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
 import { VictoryConfetti } from './TableFx';
 import {
@@ -402,7 +403,7 @@ export const LoteriaGame = ({
     const myOnlineTabla = (onlineRoom.players?.[myId]?.tablaIds || []).map(id => CARD_BY_ID[id]).filter(Boolean);
     const isHost = myId === onlineRoom.hostId;
     return (
-      <div className="app-container" data-theme={theme} data-table={equippedTable}>
+      <div className="app-container casino-hub-shell" data-theme={theme} data-table={equippedTable}>
         <OnlineWaitingRoom
           room={onlineRoom}
           myId={myId}
@@ -462,9 +463,9 @@ export const LoteriaGame = ({
                 </div>
                 <div className="loteria-tabla mini">
                   {myOnlineTabla.map((c, idx) => (
-                    <div key={`${c.id}-${idx}`} className="loteria-cell preview" style={{ background: c.bg, borderColor: c.accent }}>
+                    <div key={`${c.id}-${idx}`} className="loteria-cell preview vintage-card" style={{ '--card-bg': c.bg, '--card-accent': c.accent }}>
                       <span className="loteria-cell-num" style={{ color: c.accent }}>{c.id}</span>
-                      <span className="loteria-cell-emoji">{c.emoji}</span>
+                      <LoteriaArtwork id={c.id} bg={c.bg} accent={c.accent} compact />
                       <span className="loteria-cell-name">{c.name}</span>
                     </div>
                   ))}
@@ -479,7 +480,7 @@ export const LoteriaGame = ({
 
   if (!isOnline && phase === 'lobby') {
     return (
-      <div className="app-container" data-theme={theme} data-table={equippedTable}>
+      <div className="app-container casino-hub-shell" data-theme={theme} data-table={equippedTable}>
         {LoteriaRules}
         <div className="lobby lobby-scrollable">
           <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="lobby-dashboard glass" style={{ maxWidth: '900px' }}>
@@ -575,9 +576,9 @@ export const LoteriaGame = ({
                 </div>
                 <div className="loteria-tabla mini">
                   {playerTabla.map((c, idx) => (
-                    <div key={`${c.id}-${idx}`} className="loteria-cell preview" style={{ background: c.bg, borderColor: c.accent }}>
+                    <div key={`${c.id}-${idx}`} className="loteria-cell preview vintage-card" style={{ '--card-bg': c.bg, '--card-accent': c.accent }}>
                       <span className="loteria-cell-num" style={{ color: c.accent }}>{c.id}</span>
-                      <span className="loteria-cell-emoji">{c.emoji}</span>
+                      <LoteriaArtwork id={c.id} bg={c.bg} accent={c.accent} compact />
                       <span className="loteria-cell-name">{c.name}</span>
                     </div>
                   ))}
@@ -752,11 +753,11 @@ export const LoteriaGame = ({
                     animate={{ opacity: 1, scale: 1, rotateY: 0 }}
                     exit={{ opacity: 0, scale: 0.86, rotateY: 55 }}
                     transition={{ type: 'spring', stiffness: 320, damping: 22 }}
-                    className="loteria-called-card"
-                    style={{ background: currentCard.bg, borderColor: currentCard.accent }}
+                    className="loteria-called-card vintage-card"
+                    style={{ '--card-bg': currentCard.bg, '--card-accent': currentCard.accent }}
                   >
                     <span className="loteria-card-id" style={{ color: currentCard.accent }}>#{currentCard.id}</span>
-                    <span className="loteria-card-emoji">{currentCard.emoji}</span>
+                    <LoteriaArtwork id={currentCard.id} bg={currentCard.bg} accent={currentCard.accent} />
                     <strong className="loteria-card-title">{currentCard.name}</strong>
                     <span className="loteria-card-verso">&ldquo;{currentCard.verso}&rdquo;</span>
                   </motion.div>
@@ -794,6 +795,19 @@ export const LoteriaGame = ({
               <span className="count-chip selected-chip">{displayMarkedSet.size} / 16 🫘</span>
             </div>
 
+            <div className="action-bar loteria-claim-bar glass" style={{ marginBottom: '4px', justifyContent: 'center' }}>
+              <button
+                type="button"
+                className={`btn btn-gold ${playerHasPattern ? 'pulse-btn' : ''}`}
+                disabled={!playerHasPattern}
+                style={{ opacity: playerHasPattern ? 1 : 0.45 }}
+                onClick={handleClaimLoteria}
+              >
+                <Coins size={18} />
+                🎺 ¡GRITAR LOTERÍA! (+🪙 {activeReward})
+              </button>
+            </div>
+
             <div className="loteria-tabla">
               {displayTabla.map((c, idx) => {
                 const isMarked = displayMarkedSet.has(idx);
@@ -802,12 +816,12 @@ export const LoteriaGame = ({
                   <button
                     key={`${c.id}-${idx}`}
                     type="button"
-                    className={`loteria-cell ${isMarked ? 'marked' : ''} ${isCalled && !isMarked ? 'called-hint' : ''}`}
-                    style={{ background: c.bg, borderColor: c.accent }}
+                    className={`loteria-cell vintage-card ${isMarked ? 'marked' : ''} ${isCalled && !isMarked ? 'called-hint' : ''}`}
+                    style={{ '--card-bg': c.bg, '--card-accent': c.accent }}
                     onClick={() => handleToggleCell(idx, c)}
                   >
                     <span className="loteria-cell-num" style={{ color: c.accent }}>{c.id}</span>
-                    <span className="loteria-cell-emoji">{c.emoji}</span>
+                    <LoteriaArtwork id={c.id} bg={c.bg} accent={c.accent} compact />
                     <span className="loteria-cell-name">{c.name}</span>
                     <AnimatePresence>
                       {isMarked && (
@@ -819,26 +833,13 @@ export const LoteriaGame = ({
                           transition={{ type: 'spring', stiffness: 420, damping: 20 }}
                           className="loteria-bean"
                         >
-                          🫘
+                          <LoteriaBeanStamp />
                         </motion.span>
                       )}
                     </AnimatePresence>
                   </button>
                 );
               })}
-            </div>
-
-            <div className="action-bar sticky-action-bar glass" style={{ marginTop: '12px', justifyContent: 'center' }}>
-              <button
-                type="button"
-                className={`btn btn-gold ${playerHasPattern ? 'pulse-btn' : ''}`}
-                disabled={!playerHasPattern}
-                style={{ opacity: playerHasPattern ? 1 : 0.45, fontSize: '1.08rem', padding: '12px 24px' }}
-                onClick={handleClaimLoteria}
-              >
-                <Coins size={18} />
-                🎺 ¡GRITAR LOTERÍA! (+🪙 {activeReward})
-              </button>
             </div>
           </div>
         </div>
