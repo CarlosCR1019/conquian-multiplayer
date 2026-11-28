@@ -159,3 +159,50 @@ test('listOpenRooms hides ghost lobbies where all humans are disconnected', () =
   const open = listOpenRooms(rooms);
   assert.deepEqual(open.map((r) => r.id), ['ALIVE']);
 });
+
+test('migrateRoomPlayerSeat and removeRoomPlayerSeat keep Conquian offer queue and nextDrawerId valid', () => {
+  const room = {
+    id: 'OFFER4',
+    phase: 'playing',
+    gameMode: 'classic',
+    winner: null,
+    isBotMatch: false,
+    hasBots: false,
+    hostId: 'p1',
+    currentTurn: 'p2',
+    nextDrawerId: 'p2',
+    discardOpen: true,
+    discardPendingQueue: ['p2', 'p3', 'p4'],
+    discard: [{ id: 'oros-5', suit: 'oros', value: 5 }],
+    deck: [{ id: 'copas-1', suit: 'copas', value: 1 }],
+    players: {
+      p1: { id: 'p1', name: 'Carlos', isBot: false },
+      p2: { id: 'p2', name: 'Ariiii', isBot: false },
+      p3: { id: 'p3', name: 'Jan', isBot: false },
+      p4: { id: 'p4', name: 'Llenn', isBot: false }
+    }
+  };
+
+  migrateRoomPlayerSeat(room, 'p3', 'p3-new');
+  assert.deepEqual(room.discardPendingQueue, ['p2', 'p3-new', 'p4']);
+
+  migrateRoomPlayerSeat(room, 'p2', 'p2-new');
+  assert.equal(room.nextDrawerId, 'p2-new');
+  assert.deepEqual(room.discardPendingQueue, ['p2-new', 'p3-new', 'p4']);
+
+  // Leaving mid-offer removes that seat cleanly while keeping remaining queue intact
+  const resMid = removeRoomPlayerSeat(room, 'p3-new', 'Salió');
+  assert.equal(resMid.turnAdvanced, false);
+  assert.deepEqual(room.discardPendingQueue, ['p2-new', 'p4']);
+  assert.equal(room.discardOpen, true);
+
+  // Simulate p2-new passed and p4 disconnects as the last pending responder
+  room.discardPendingQueue = ['p4'];
+  room.currentTurn = 'p4';
+  const resLast = removeRoomPlayerSeat(room, 'p4', 'No regresó');
+  assert.equal(resLast.turnAdvanced, true);
+  assert.equal(room.discardOpen, false);
+  assert.deepEqual(room.discardPendingQueue, []);
+  assert.equal(room.nextDrawerId, null);
+  assert.equal(room.currentTurn, 'p2-new');
+});

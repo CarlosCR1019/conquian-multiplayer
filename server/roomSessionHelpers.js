@@ -35,6 +35,10 @@ const migrateRoomPlayerSeat = (room, oldSocketId, newSocketId, migratePartyPlaye
     if (room.currentTurn === oldSocketId) room.currentTurn = newSocketId;
     if (room.winner === oldSocketId) room.winner = newSocketId;
     if (room.lastCapturerId === oldSocketId) room.lastCapturerId = newSocketId;
+    if (room.nextDrawerId === oldSocketId) room.nextDrawerId = newSocketId;
+    if (Array.isArray(room.discardPendingQueue)) {
+      room.discardPendingQueue = room.discardPendingQueue.map((id) => (id === oldSocketId ? newSocketId : id));
+    }
     if (room.exchangeSelections && Object.prototype.hasOwnProperty.call(room.exchangeSelections, oldSocketId)) {
       room.exchangeSelections[newSocketId] = room.exchangeSelections[oldSocketId];
       delete room.exchangeSelections[oldSocketId];
@@ -129,13 +133,44 @@ const removeRoomPlayerSeat = (room, removedId, reasonLabel = 'Salió de la mesa.
       matchEnded = true;
     } else {
       exchangeCompleted = completeExchangeIfReady(room);
+      if (Array.isArray(room.discardPendingQueue)) {
+        room.discardPendingQueue = room.discardPendingQueue.filter(
+          (id) => id !== removedId && Boolean(room.players[id])
+        );
+      }
       const nextIds = Object.keys(room.players);
+      if (room.nextDrawerId === removedId) {
+        room.nextDrawerId = nextIds.length > 0 ? nextIds[Math.max(0, removedIndex) % nextIds.length] : null;
+      }
+      if (
+        room.discardOpen &&
+        Array.isArray(room.discardPendingQueue) &&
+        room.discardPendingQueue.length === 0 &&
+        !room.hasDrawn &&
+        !room.mustDiscard
+      ) {
+        room.discardOpen = false;
+        if (room.nextDrawerId && room.players[room.nextDrawerId]) {
+          room.currentTurn = room.nextDrawerId;
+        }
+        room.nextDrawerId = null;
+        turnAdvanced = true;
+      }
       if ((room.currentTurn === removedId || (room.currentTurn && !room.players[room.currentTurn])) && nextIds.length > 0) {
         room.currentTurn = nextIds[Math.max(0, removedIndex) % nextIds.length];
         room.hasDrawn = false;
         room.mustDiscard = false;
         room.aiThinking = false;
         turnAdvanced = true;
+        room.lastAction = {
+          id: Date.now(),
+          type: 'info',
+          text: `${removedPlayer.name} salió de la mesa — turno de ${room.players[room.currentTurn]?.name || 'siguiente jugador'}`
+        };
+      } else if (turnAdvanced) {
+        room.hasDrawn = false;
+        room.mustDiscard = false;
+        room.aiThinking = false;
         room.lastAction = {
           id: Date.now(),
           type: 'info',

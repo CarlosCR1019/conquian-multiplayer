@@ -14,6 +14,10 @@ const {
   validateTableRemeld,
   chooseExchangeCard,
   pickCardToDiscard,
+  canPlayerDrawFromDeck,
+  openDiscardOfferRound,
+  consumeOpenDiscardState,
+  resolveOfferPass,
   planAITurn
 } = require('./gameLogic');
 
@@ -191,4 +195,157 @@ test('findExactMeldPartition returns null for unpartitionable 9 cards', () => {
     c('espadas', 10), c('bastos', 12), c('oros', 11)
   ];
   assert.equal(findExactMeldPartition(cards), null);
+});
+
+test('4P offer round blocks deck draw until every other player passes and then burns the card', () => {
+  const room = {
+    phase: 'playing',
+    gameMode: 'classic',
+    winner: null,
+    currentTurn: 'p1',
+    hasDrawn: true,
+    mustDiscard: false,
+    discardOpen: true,
+    discardPendingQueue: [],
+    nextDrawerId: null,
+    deck: [c('oros', 12)],
+    discard: [c('copas', 7)],
+    players: {
+      p1: { id: 'p1', name: 'P1', hand: [] },
+      p2: { id: 'p2', name: 'P2', hand: [] },
+      p3: { id: 'p3', name: 'P3', hand: [] },
+      p4: { id: 'p4', name: 'P4', hand: [] }
+    }
+  };
+
+  openDiscardOfferRound(room, 'p1');
+  assert.equal(room.discardOpen, true);
+  assert.deepEqual(room.discardPendingQueue, ['p2', 'p3', 'p4']);
+  assert.equal(room.nextDrawerId, 'p2');
+  assert.equal(room.currentTurn, 'p2');
+  assert.equal(canPlayerDrawFromDeck(room, 'p2'), false);
+
+  const r2 = resolveOfferPass(room, 'p2');
+  assert.equal(r2.burned, false);
+  assert.equal(room.currentTurn, 'p3');
+  assert.equal(canPlayerDrawFromDeck(room, 'p3'), false);
+
+  const r3 = resolveOfferPass(room, 'p3');
+  assert.equal(r3.burned, false);
+  assert.equal(room.currentTurn, 'p4');
+  assert.equal(canPlayerDrawFromDeck(room, 'p4'), false);
+
+  const r4 = resolveOfferPass(room, 'p4');
+  assert.equal(r4.burned, true);
+  assert.equal(r4.drawGame, false);
+  assert.equal(r4.nextTurn, 'p2');
+  assert.equal(room.discardOpen, false);
+  assert.deepEqual(room.discardPendingQueue, []);
+  assert.equal(room.nextDrawerId, null);
+  assert.equal(room.currentTurn, 'p2');
+  assert.equal(canPlayerDrawFromDeck(room, 'p2'), true);
+});
+
+test('4P paid discard starts clockwise offer round and taking restarts from taker', () => {
+  const room = {
+    phase: 'playing',
+    gameMode: 'classic',
+    winner: null,
+    currentTurn: 'p1',
+    hasDrawn: false,
+    mustDiscard: true,
+    discardOpen: false,
+    discardPendingQueue: [],
+    nextDrawerId: null,
+    deck: [c('oros', 10)],
+    discard: [c('bastos', 4)],
+    players: {
+      p1: { id: 'p1', name: 'P1', hand: [] },
+      p2: { id: 'p2', name: 'P2', hand: [] },
+      p3: { id: 'p3', name: 'P3', hand: [] },
+      p4: { id: 'p4', name: 'P4', hand: [] }
+    }
+  };
+
+  openDiscardOfferRound(room, 'p1');
+  assert.deepEqual(room.discardPendingQueue, ['p2', 'p3', 'p4']);
+  assert.equal(room.currentTurn, 'p2');
+
+  resolveOfferPass(room, 'p2');
+  assert.equal(room.currentTurn, 'p3');
+  assert.equal(canPlayerDrawFromDeck(room, 'p3'), false);
+
+  // P3 consumes open card and later pays a new card
+  room.discard.pop();
+  consumeOpenDiscardState(room);
+  assert.equal(room.discardOpen, false);
+
+  room.discard.push(c('espadas', 6));
+  openDiscardOfferRound(room, 'p3');
+  assert.deepEqual(room.discardPendingQueue, ['p4', 'p1', 'p2']);
+  assert.equal(room.nextDrawerId, 'p4');
+  assert.equal(room.currentTurn, 'p4');
+  assert.equal(canPlayerDrawFromDeck(room, 'p4'), false);
+});
+
+test('2P offer round still allows opponent to draw from deck immediately', () => {
+  const room = {
+    phase: 'playing',
+    gameMode: 'classic',
+    winner: null,
+    currentTurn: 'p1',
+    hasDrawn: true,
+    mustDiscard: false,
+    deck: [c('oros', 1)],
+    discard: [c('copas', 5)],
+    players: {
+      p1: { id: 'p1', name: 'P1', hand: [] },
+      p2: { id: 'p2', name: 'P2', hand: [] }
+    }
+  };
+
+  openDiscardOfferRound(room, 'p1');
+  assert.deepEqual(room.discardPendingQueue, ['p2']);
+  assert.equal(room.nextDrawerId, 'p2');
+  assert.equal(room.currentTurn, 'p2');
+  assert.equal(canPlayerDrawFromDeck(room, 'p2'), true);
+});
+
+test('planAITurn passes offer without drawing when blocked by 4P offer queue and ignores burned discard', () => {
+  const blockedRoom = {
+    difficulty: 'medium',
+    gameMode: 'classic',
+    currentTurn: 'bot_1',
+    nextDrawerId: 'bot_1',
+    discardOpen: true,
+    discardPendingQueue: ['bot_1', 'bot_2', 'p1'],
+    deck: [c('oros', 2)],
+    discard: [c('bastos', 12)],
+    table: [],
+    players: {
+      p1: { id: 'p1', hand: [c('oros', 1)] },
+      bot_1: { id: 'bot_1', hand: [c('copas', 3), c('espadas', 5), c('oros', 7)] },
+      bot_2: { id: 'bot_2', hand: [c('copas', 1)] }
+    }
+  };
+
+  const passPlan = planAITurn(blockedRoom, 'bot_1');
+  assert.equal(passPlan.passOfferOnly, true);
+  assert.equal(passPlan.drawnCard, null);
+
+  const burnedRoom = {
+    ...blockedRoom,
+    discardOpen: false,
+    discardPendingQueue: [],
+    nextDrawerId: null,
+    discard: [c('oros', 4)],
+    players: {
+      ...blockedRoom.players,
+      bot_1: { id: 'bot_1', hand: [c('oros', 2), c('oros', 3), c('bastos', 10)] }
+    }
+  };
+  const drawPlan = planAITurn(burnedRoom, 'bot_1');
+  assert.equal(drawPlan.usedDiscard, false);
+  assert.equal(drawPlan.passOfferOnly, undefined);
+  assert.equal(drawPlan.drawnCard.id, 'oros-2');
 });

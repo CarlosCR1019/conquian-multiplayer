@@ -398,7 +398,11 @@ function App() {
         );
         setSelectedTableIds((prev) => prev.filter((id) => myTableIds.has(id)));
       }
-      if (updatedRoom.currentTurn !== activeId || updatedRoom.phase !== 'playing') {
+      if (
+        updatedRoom.currentTurn !== activeId ||
+        updatedRoom.phase !== 'playing' ||
+        (updatedRoom.gameMode === 'classic' && !updatedRoom.discardOpen)
+      ) {
         setSelectedDiscard(false);
       }
 
@@ -759,11 +763,33 @@ function App() {
   );
 
   const topDiscard = room?.discard?.length > 0 ? room.discard[room.discard.length - 1] : null;
+  const isDiscardOpen = Boolean(topDiscard && (room?.gameMode === 'sandbox' || room?.discardOpen !== false));
+  const usableTopDiscard = isDiscardOpen ? topDiscard : null;
+  const canDrawDeck = Boolean(
+    isMyTurn &&
+    !room?.hasDrawn &&
+    !room?.mustDiscard &&
+    room?.deck?.length > 0 &&
+    (room?.gameMode === 'sandbox' || room?.canDrawFromDeck !== false)
+  );
+  const mustDecideOnOffer = Boolean(
+    isMyTurn &&
+    room?.gameMode === 'classic' &&
+    !room?.hasDrawn &&
+    !room?.mustDiscard &&
+    isDiscardOpen &&
+    !canDrawDeck
+  );
+  const canPassTurn = Boolean(
+    isMyTurn &&
+    !room?.mustDiscard &&
+    (room?.gameMode === 'sandbox' || room?.hasDrawn || isDiscardOpen || room?.deck?.length === 0)
+  );
   const selectedHandCards = sortedHand.filter((c) => selectedHandIds.includes(c.id));
   const combinedSelection = [
     ...selectedTableCards,
     ...selectedHandCards,
-    ...(selectedDiscard && topDiscard ? [topDiscard] : [])
+    ...(selectedDiscard && usableTopDiscard ? [usableTopDiscard] : [])
   ];
 
   const meldCheck = isValidMeld(combinedSelection);
@@ -780,9 +806,9 @@ function App() {
     return canDeclareConquian(
       myTableCardsList,
       me?.hand || [],
-      !room.mustDiscard ? topDiscard : null
+      !room.mustDiscard ? usableTopDiscard : null
     );
-  }, [room, isMyTurn, myTableCardsList, me?.hand, topDiscard]);
+  }, [room, isMyTurn, myTableCardsList, me?.hand, usableTopDiscard]);
 
   const singleExtendCandidate = useMemo(() => {
     if (!room || !isMyTurn || selectedTableCards.length > 0) return null;
@@ -795,11 +821,11 @@ function App() {
     if (selectedHandCards.length === 1 && !selectedDiscard) {
       return { card: selectedHandCards[0], fromZone: 'hand' };
     }
-    if (selectedDiscard && selectedHandCards.length === 0 && topDiscard) {
-      return { card: topDiscard, fromZone: 'discard' };
+    if (selectedDiscard && selectedHandCards.length === 0 && usableTopDiscard) {
+      return { card: usableTopDiscard, fromZone: 'discard' };
     }
     return null;
-  }, [room, isMyTurn, selectedHandCards, selectedDiscard, selectedTableCards.length, topDiscard]);
+  }, [room, isMyTurn, selectedHandCards, selectedDiscard, selectedTableCards.length, usableTopDiscard]);
 
   const canTargetGroupWithCandidate = useCallback((group, candidate) => {
     if (!candidate || !room || !effectiveMyId) return false;
@@ -830,12 +856,12 @@ function App() {
       !room.mustDiscard &&
       selectedHandCards.length === 0 &&
       selectedTableCards.length === 0 &&
-      topDiscard
+      usableTopDiscard
     ) {
-      return { card: topDiscard, fromZone: 'discard' };
+      return { card: usableTopDiscard, fromZone: 'discard' };
     }
     return null;
-  }, [singleExtendCandidate, room, isMyTurn, selectedHandCards.length, selectedTableCards.length, topDiscard]);
+  }, [singleExtendCandidate, room, isMyTurn, selectedHandCards.length, selectedTableCards.length, usableTopDiscard]);
 
   const matchingOppForce = useMemo(() => {
     if (!oppForceCandidate || !room?.table || !effectiveMyId) return null;
@@ -869,6 +895,10 @@ function App() {
     if (room.hasDrawn) {
       playSfx('error');
       return addToast('Ya robaste una carta en este turno.', 'warning');
+    }
+    if (!canDrawDeck) {
+      playSfx('error');
+      return addToast('Hay una carta activa en el Pozo: juégala, fuérzala o pulsa "Pasar Carta".', 'warning');
     }
     socket.emit('drawFromDeck', { roomId: room.id }, (res) => {
       if (res?.success) {
@@ -989,7 +1019,7 @@ function App() {
     const suggestion = findSuggestedMove(
       myTableCardsList,
       me?.hand || [],
-      topDiscard,
+      usableTopDiscard,
       myTableGroups
     );
     if (!suggestion) {
@@ -1662,7 +1692,7 @@ function App() {
                 {/* DECK */}
                 <div className="pile-column">
                   <div
-                    className={`drop-zone pile-slot ${isMyTurn && !room.hasDrawn && !room.mustDiscard && room.deck.length > 0 ? 'pile-ready' : ''} ${dragOverZone === 'deck' ? 'drop-active' : ''}`}
+                    className={`drop-zone pile-slot ${canDrawDeck ? 'pile-ready' : ''} ${dragOverZone === 'deck' ? 'drop-active' : ''}`}
                     onDragOver={(e) => handleDragOver(e, 'deck')}
                     onDragLeave={handleDragLeave}
                     onDrop={(e) => handleDrop(e, 'deck')}
@@ -1679,7 +1709,7 @@ function App() {
                             card={card}
                             faceDown={true}
                             cardBack={equippedBack}
-                            highlighted={isTop && isMyTurn && !room.hasDrawn && !room.mustDiscard}
+                            highlighted={isTop && canDrawDeck}
                             style={{
                               position: 'absolute',
                               top: -i * 1.6,
@@ -1720,15 +1750,16 @@ function App() {
                               key={card.id}
                               card={card}
                               selected={isTop && selectedDiscard}
-                              highlighted={isTop && isMyTurn && !room.mustDiscard}
+                              highlighted={isTop && isMyTurn && !room.mustDiscard && isDiscardOpen}
                               rotation={isTop && selectedDiscard ? 0 : getCardRotation(card.id)}
                               style={{
                                 position: 'absolute',
                                 top: 0,
                                 left: 0,
-                                zIndex: i + 1
+                                zIndex: i + 1,
+                                opacity: isTop && !isDiscardOpen && room.gameMode === 'classic' ? 0.58 : 1
                               }}
-                              onDragStart={isTop ? (e) => handleDragStart(e, card, 'discard') : undefined}
+                              onDragStart={isTop && isDiscardOpen ? (e) => handleDragStart(e, card, 'discard') : undefined}
                               onClick={isTop ? () => {
                                 if (!isMyTurn) {
                                   playSfx('error');
@@ -1737,6 +1768,10 @@ function App() {
                                 if (room.mustDiscard) {
                                   playSfx('error');
                                   return addToast('Primero descarta 1 carta de tu mano.', 'warning');
+                                }
+                                if (room.gameMode === 'classic' && !isDiscardOpen) {
+                                  playSfx('error');
+                                  return addToast('Esa carta ya fue cerrada por todos. Roba del Mazo.', 'info');
                                 }
                                 playSfx('select');
                                 setSelectedDiscard((prev) => !prev);
@@ -1748,7 +1783,13 @@ function App() {
                     )}
                   </div>
                   <span className="pile-caption">
-                    {selectedDiscard ? 'Pozo seleccionado ✓' : `Pozo (${room.discard.length})`}
+                    {selectedDiscard
+                      ? 'Pozo seleccionado ✓'
+                      : mustDecideOnOffer
+                        ? 'Carta activa (jugar o pasar)'
+                        : topDiscard && !isDiscardOpen && room.gameMode === 'classic'
+                          ? 'Pozo (cerrada)'
+                          : `Pozo (${room.discard.length})`}
                   </span>
                 </div>
               </div>
@@ -1883,21 +1924,19 @@ function App() {
                 <button
                   className="btn"
                   onClick={handleDrawFromDeck}
-                  disabled={!isMyTurn || room.hasDrawn || room.mustDiscard || room.deck.length === 0}
-                  style={{
-                    opacity: isMyTurn && !room.hasDrawn && !room.mustDiscard && room.deck.length > 0 ? 1 : 0.45
-                  }}
+                  disabled={!canDrawDeck}
+                  style={{ opacity: canDrawDeck ? 1 : 0.45 }}
                 >
                   Robar Mazo
                 </button>
 
                 <button
-                  className="btn btn-amber"
+                  className={`btn ${mustDecideOnOffer ? 'btn-gold pulse-btn' : 'btn-amber'}`}
                   onClick={handlePassTurn}
-                  disabled={!isMyTurn || room.mustDiscard}
-                  style={{ opacity: isMyTurn && !room.mustDiscard ? 1 : 0.45 }}
+                  disabled={!canPassTurn}
+                  style={{ opacity: canPassTurn ? 1 : 0.45 }}
                 >
-                  <SkipForward size={16} /> Pasar Turno
+                  <SkipForward size={16} /> {mustDecideOnOffer ? 'Pasar Carta' : 'Pasar Turno'}
                 </button>
 
                 {room.gameMode === 'classic' && (

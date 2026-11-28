@@ -433,6 +433,86 @@ const findBestExtensionForCard = (room, botId, card) => {
   return null;
 };
 
+const getOtherPlayerIdsClockwise = (room, actorId) => {
+  const ids = Object.keys(room?.players || {});
+  if (ids.length <= 1) return [];
+  const startIdx = ids.indexOf(actorId);
+  if (startIdx === -1) return ids.filter((id) => id !== actorId);
+  const ordered = [];
+  for (let offset = 1; offset < ids.length; offset += 1) {
+    ordered.push(ids[(startIdx + offset) % ids.length]);
+  }
+  return ordered;
+};
+
+const canPlayerDrawFromDeck = (room, playerId) => {
+  if (!room || room.phase !== 'playing' || room.winner) return false;
+  if (room.currentTurn !== playerId || room.hasDrawn || room.mustDiscard) return false;
+  if (!room.deck || room.deck.length === 0) return false;
+  if (room.gameMode !== 'classic') return true;
+
+  const q = Array.isArray(room.discardPendingQueue)
+    ? room.discardPendingQueue.filter((id) => Boolean(room.players?.[id]))
+    : [];
+  return q.length === 0 || (q.length === 1 && q[0] === playerId && room.nextDrawerId === playerId);
+};
+
+const openDiscardOfferRound = (room, actorId) => {
+  const others = getOtherPlayerIdsClockwise(room, actorId);
+  const hasCard = Boolean(room.discard && room.discard.length > 0);
+  room.discardOpen = hasCard;
+  room.discardPendingQueue = hasCard ? others : [];
+  room.nextDrawerId = others[0] || actorId;
+  room.currentTurn = others[0] || actorId;
+  room.hasDrawn = false;
+  room.mustDiscard = false;
+  room.turnNumber = (room.turnNumber || 1) + 1;
+};
+
+const consumeOpenDiscardState = (room) => {
+  if (!room) return;
+  room.discardOpen = false;
+  room.discardPendingQueue = [];
+  room.nextDrawerId = null;
+};
+
+const resolveOfferPass = (room, actorId) => {
+  const remaining = (room.discardPendingQueue || []).filter(
+    (id) => id !== actorId && Boolean(room.players?.[id])
+  );
+
+  if (remaining.length > 0) {
+    room.discardOpen = true;
+    room.discardPendingQueue = remaining;
+    room.currentTurn = remaining[0];
+    room.hasDrawn = false;
+    room.mustDiscard = false;
+    room.turnNumber = (room.turnNumber || 1) + 1;
+    return { burned: false, drawGame: false, nextTurn: remaining[0] };
+  }
+
+  room.discardOpen = false;
+  room.discardPendingQueue = [];
+
+  if (!room.deck || room.deck.length === 0) {
+    room.winner = 'empate';
+    room.winReason = 'Se agotó el mazo y ningún jugador pudo bajar.';
+    room.aiThinking = false;
+    room.nextDrawerId = null;
+    return { burned: true, drawGame: true, nextTurn: null };
+  }
+
+  const drawerId = (room.nextDrawerId && room.players?.[room.nextDrawerId])
+    ? room.nextDrawerId
+    : (getOtherPlayerIdsClockwise(room, actorId)[0] || actorId);
+  room.nextDrawerId = null;
+  room.currentTurn = drawerId;
+  room.hasDrawn = false;
+  room.mustDiscard = false;
+  room.turnNumber = (room.turnNumber || 1) + 1;
+  return { burned: true, drawGame: false, nextTurn: drawerId };
+};
+
 const planAITurn = (room, botId) => {
   const bot = room?.players?.[botId];
   if (!bot) return null;
@@ -444,7 +524,7 @@ const planAITurn = (room, botId) => {
     .flatMap(g => g.cards);
   const botTableCards = botTableCardsList.length;
 
-  const topDiscard = room.discard && room.discard.length > 0
+  const topDiscard = room.discard && room.discard.length > 0 && room.discardOpen !== false
     ? room.discard[room.discard.length - 1]
     : null;
 
@@ -516,6 +596,20 @@ const planAITurn = (room, botId) => {
         }
       }
     }
+  }
+
+  const pendingQueue = Array.isArray(room.discardPendingQueue)
+    ? room.discardPendingQueue.filter((id) => Boolean(room.players?.[id]))
+    : [];
+  const canDraw = pendingQueue.length === 0 || (pendingQueue.length === 1 && pendingQueue[0] === botId && room.nextDrawerId === botId);
+  if (!canDraw) {
+    return {
+      usedDiscard: false,
+      drawnCard: null,
+      meldAction: null,
+      discardCard: null,
+      passOfferOnly: true
+    };
   }
 
   // 2. Otherwise draw from deck
@@ -648,5 +742,10 @@ module.exports = {
   getDangerousCardsForOpponent,
   chooseExchangeCard,
   pickCardToDiscard,
+  getOtherPlayerIdsClockwise,
+  canPlayerDrawFromDeck,
+  openDiscardOfferRound,
+  consumeOpenDiscardState,
+  resolveOfferPass,
   planAITurn
 };

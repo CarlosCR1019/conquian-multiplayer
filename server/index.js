@@ -13,7 +13,11 @@ const {
   validateTableRemeld,
   chooseExchangeCard,
   pickCardToDiscard,
-  planAITurn
+  planAITurn,
+  canPlayerDrawFromDeck,
+  openDiscardOfferRound,
+  consumeOpenDiscardState,
+  resolveOfferPass
 } = require('./gameLogic');
 const {
   isValidCapture,
@@ -155,6 +159,10 @@ const sanitizeRoomForPlayer = (room, viewerId) => {
     currentTurn: room.currentTurn,
     hasDrawn: room.hasDrawn,
     mustDiscard: room.mustDiscard,
+    discardOpen: Boolean(room.discardOpen),
+    discardPendingQueue: room.discardPendingQueue || [],
+    nextDrawerId: room.nextDrawerId || null,
+    canDrawFromDeck: canPlayerDrawFromDeck(room, viewerId),
     winner: room.winner,
     winReason: room.winReason,
     phase: room.phase,
@@ -208,6 +216,7 @@ const applyWinningPartition = (room, playerId, melds, popDiscard = false) => {
   }
   if (popDiscard && room.discard.length > 0) {
     room.discard.pop();
+    consumeOpenDiscardState(room);
   }
   room.winner = playerId;
   room.winReason = '¡CONQUIÁN! Completó 9 cartas válidas en mesa.';
@@ -264,6 +273,9 @@ const advanceTurn = (room, actorId, customAction) => {
     room.currentTurn = nextTurn;
     room.hasDrawn = false;
     room.mustDiscard = false;
+    room.discardOpen = false;
+    room.discardPendingQueue = [];
+    room.nextDrawerId = null;
     room.turnNumber = (room.turnNumber || 1) + 1;
   }
 
@@ -307,12 +319,23 @@ const runForcedBotDiscard = (roomId, botId) => {
       const discard = pickCardToDiscard(botId, room, bot.hand, difficulty) || bot.hand[0];
       bot.hand = bot.hand.filter(c => c.id !== discard.id);
       room.discard.push(discard);
-      advanceTurn(room, botId, {
-        id: Date.now(),
-        type: 'discard',
-        actorId: botId,
-        text: `${bot.name} fue forzado y descartó ${discard.value} de ${discard.suit}`
-      });
+      if (room.gameMode === 'classic') {
+        openDiscardOfferRound(room, botId);
+        const nextName = room.players[room.currentTurn]?.name || 'siguiente jugador';
+        room.lastAction = {
+          id: Date.now(),
+          type: 'discard',
+          actorId: botId,
+          text: `${bot.name} fue forzado y pagó ${discard.value} de ${discard.suit} al Pozo — turno de ${nextName}`
+        };
+      } else {
+        advanceTurn(room, botId, {
+          id: Date.now(),
+          type: 'discard',
+          actorId: botId,
+          text: `${bot.name} fue forzado y descartó ${discard.value} de ${discard.suit}`
+        });
+      }
     } else {
       advanceTurn(room, botId, {
         id: Date.now(),
@@ -375,6 +398,9 @@ const applyExtendOrForceMeld = (room, actorId, { cardId, fromZone = 'hand', targ
   if (fromZone === 'hand') {
     card = player.hand.find(c => c.id === cardId);
   } else if (fromZone === 'discard' && room.discard.length > 0) {
+    if (room.gameMode === 'classic' && !room.discardOpen) {
+      return { success: false, error: 'La carta del Pozo ya fue rechazada por todos (cerrada). Roba del Mazo.' };
+    }
     const top = room.discard[room.discard.length - 1];
     if (!cardId || top.id === cardId) card = top;
   }
@@ -404,6 +430,7 @@ const applyExtendOrForceMeld = (room, actorId, { cardId, fromZone = 'hand', targ
     player.hand = player.hand.filter(c => c.id !== card.id);
   } else {
     room.discard.pop();
+    consumeOpenDiscardState(room);
   }
 
   group.cards = nextCards;
@@ -485,6 +512,52 @@ const runAITurn = (roomId) => {
   const plan = planAITurn(initialRoom, botId);
   if (!plan) return;
 
+  if (plan.passOfferOnly) {
+    initialRoom.aiThinking = true;
+    initialRoom.lastAction = {
+      id: Date.now(),
+      type: 'ai',
+      actorId: botId,
+      text: `${bot.name} está revisando la carta del Pozo...`
+    };
+    emitRoomState(roomId);
+
+    setTimeout(() => {
+      if (!isTurnStillValid()) return;
+      const room = rooms[roomId];
+      room.aiThinking = false;
+      if (room.gameMode === 'classic' && room.discardOpen && Array.isArray(room.discardPendingQueue) && room.discardPendingQueue.length > 0) {
+        const passRes = resolveOfferPass(room, botId);
+        if (passRes.drawGame) {
+          logEvent('match_winner', { roomId, gameType: 'conquian', winnerId: 'empate' });
+        } else {
+          const nextName = room.players[passRes.nextTurn]?.name || 'siguiente jugador';
+          room.lastAction = {
+            id: Date.now(),
+            type: 'turn',
+            actorId: botId,
+            text: passRes.burned
+              ? `Nadie tomó la carta (cerrada) — turno de ${nextName} para robar del Mazo`
+              : `${bot.name} pasó la carta — turno de ${nextName}`
+          };
+        }
+      } else {
+        advanceTurn(room, botId, {
+          id: Date.now(),
+          type: 'turn',
+          actorId: botId,
+          text: `${bot.name} pasó el turno`
+        });
+      }
+      emitRoomState(roomId);
+
+      if (!room.winner && room.currentTurn && room.currentTurn.startsWith('bot_')) {
+        setTimeout(() => runAITurn(roomId), 450);
+      }
+    }, 650);
+    return;
+  }
+
   initialRoom.aiThinking = true;
   initialRoom.lastAction = {
     id: Date.now(),
@@ -513,6 +586,9 @@ const runAITurn = (roomId) => {
       plan.drawnCard = drawn;
       room.emptyPasses = 0;
       room.discard.push(drawn);
+      room.discardOpen = true;
+      room.discardPendingQueue = [];
+      room.nextDrawerId = null;
       room.lastAction = {
         id: Date.now(),
         type: 'draw',
@@ -546,6 +622,7 @@ const runAITurn = (roomId) => {
           const top = roomAfterDraw.discard[roomAfterDraw.discard.length - 1];
           if (top.id === plan.meldAction.sourceCard.id) {
             roomAfterDraw.discard.pop();
+            consumeOpenDiscardState(roomAfterDraw);
           }
         }
 
@@ -576,7 +653,7 @@ const runAITurn = (roomId) => {
 
         if (checkWinnerForPlayer(roomAfterDraw, botId)) {
           logEvent('match_winner', { roomId, gameType: 'conquian', winnerId: botId });
-          emitRoomState(roomId);
+          emitRoomState(roomAfterDraw.id);
           return;
         }
         emitRoomState(roomId);
@@ -588,12 +665,14 @@ const runAITurn = (roomId) => {
         const roomFinal = rooms[roomId];
         const botFinal = roomFinal.players[botId];
 
+        let paidCard = null;
         let discardActionText = `${botFinal.name} terminó su turno`;
         if (plan.discardCard) {
           const idxInHand = botFinal.hand.findIndex(c => c.id === plan.discardCard.id);
           if (idxInHand !== -1) {
             const [discarded] = botFinal.hand.splice(idxInHand, 1);
             roomFinal.discard.push(discarded);
+            paidCard = discarded;
             discardActionText = `${botFinal.name} descartó ${discarded.value} de ${discarded.suit}`;
           } else {
             discardActionText = `${botFinal.name} dejó ${plan.discardCard.value} de ${plan.discardCard.suit} en el pozo`;
@@ -611,12 +690,25 @@ const runAITurn = (roomId) => {
         }
 
         if (!roomFinal.winner) {
-          advanceTurn(roomFinal, botId, {
-            id: Date.now(),
-            type: plan.meldAction ? 'meld' : 'turn',
-            actorId: botId,
-            text: plan.meldAction ? `${roomFinal.lastAction.text} y cedió turno` : discardActionText
-          });
+          if (roomFinal.gameMode === 'classic' && (paidCard || (!plan.meldAction && plan.drawnCard))) {
+            openDiscardOfferRound(roomFinal, botId);
+            const nextName = roomFinal.players[roomFinal.currentTurn]?.name || 'siguiente jugador';
+            roomFinal.lastAction = {
+              id: Date.now(),
+              type: paidCard ? 'discard' : 'turn',
+              actorId: botId,
+              text: paidCard
+                ? `${plan.meldAction ? `${roomFinal.lastAction.text} y pagó` : `${botFinal.name} pagó`} ${paidCard.value} de ${paidCard.suit} al Pozo — turno de ${nextName}`
+                : `${botFinal.name} pasó ${plan.drawnCard.value} de ${plan.drawnCard.suit} — turno de ${nextName}`
+            };
+          } else {
+            advanceTurn(roomFinal, botId, {
+              id: Date.now(),
+              type: plan.meldAction ? 'meld' : 'turn',
+              actorId: botId,
+              text: plan.meldAction ? `${roomFinal.lastAction.text} y cedió turno` : discardActionText
+            });
+          }
         } else {
           logEvent('match_winner', { roomId, gameType: 'conquian', winnerId: roomFinal.winner });
         }
@@ -813,6 +905,9 @@ io.on('connection', (socket) => {
       currentTurn: null,
       hasDrawn: false,
       mustDiscard: false,
+      discardOpen: false,
+      discardPendingQueue: [],
+      nextDrawerId: null,
       emptyPasses: 0,
       winner: null,
       winReason: null,
@@ -1074,6 +1169,9 @@ io.on('connection', (socket) => {
     room.winReason = null;
     room.hasDrawn = false;
     room.mustDiscard = false;
+    room.discardOpen = false;
+    room.discardPendingQueue = [];
+    room.nextDrawerId = room.currentTurn;
     room.emptyPasses = 0;
     room.aiThinking = false;
     room.turnNumber = 1;
@@ -1161,6 +1259,12 @@ io.on('connection', (socket) => {
     if (room.hasDrawn) {
       return callback?.({ success: false, error: 'Ya robaste una carta en este turno.' });
     }
+    if (room.gameMode === 'classic' && !canPlayerDrawFromDeck(room, socket.id)) {
+      return callback?.({
+        success: false,
+        error: 'Hay una carta activa en el Pozo: juégala, fuérzala o pulsa "Pasar Carta" para que los demás jugadores decidan.'
+      });
+    }
     if (room.deck.length === 0) {
       return callback?.({ success: false, error: 'El mazo está vacío.' });
     }
@@ -1168,6 +1272,9 @@ io.on('connection', (socket) => {
     const drawn = room.deck.shift();
     room.discard.push(drawn);
     room.hasDrawn = true;
+    room.discardOpen = true;
+    room.discardPendingQueue = [];
+    room.nextDrawerId = null;
     room.emptyPasses = 0;
 
     const actorName = room.players[socket.id]?.name || 'Jugador';
@@ -1197,7 +1304,7 @@ io.on('connection', (socket) => {
     const ownTableCards = room.table
       .filter(g => g.ownerId === socket.id)
       .flatMap(g => g.cards);
-    const topDiscard = !room.mustDiscard && room.discard.length > 0
+    const topDiscard = !room.mustDiscard && room.discard.length > 0 && (room.gameMode !== 'classic' || room.discardOpen)
       ? room.discard[room.discard.length - 1]
       : null;
 
@@ -1255,6 +1362,9 @@ io.on('connection', (socket) => {
     if (includeTopDiscard && !topDiscard) {
       return callback?.({ success: false, error: 'No hay carta en el pozo.' });
     }
+    if (includeTopDiscard && room.gameMode === 'classic' && !room.discardOpen) {
+      return callback?.({ success: false, error: 'La carta del Pozo ya fue rechazada por todos (cerrada). Roba del Mazo.' });
+    }
 
     const combinedCards = [
       ...selectedTableCards,
@@ -1291,6 +1401,7 @@ io.on('connection', (socket) => {
       player.hand = player.hand.filter(c => !usedHandIds.has(c.id));
       if (topDiscard) {
         room.discard.pop();
+        consumeOpenDiscardState(room);
       }
 
       const otherMelds = room.table.filter(g => g.ownerId !== socket.id);
@@ -1338,6 +1449,7 @@ io.on('connection', (socket) => {
     player.hand = player.hand.filter(c => !usedHandIds.has(c.id));
     if (topDiscard) {
       room.discard.pop();
+      consumeOpenDiscardState(room);
     }
 
     room.table.push({
@@ -1399,13 +1511,25 @@ io.on('connection', (socket) => {
 
     const [discarded] = player.hand.splice(idx, 1);
     room.discard.push(discarded);
+    room.emptyPasses = 0;
 
-    advanceTurn(room, socket.id, {
-      id: Date.now(),
-      type: 'discard',
-      actorId: socket.id,
-      text: `${player.name} descartó ${discarded.value} de ${discarded.suit}`
-    });
+    if (room.gameMode === 'classic') {
+      openDiscardOfferRound(room, socket.id);
+      const nextName = room.players[room.currentTurn]?.name || 'siguiente jugador';
+      room.lastAction = {
+        id: Date.now(),
+        type: 'discard',
+        actorId: socket.id,
+        text: `${player.name} pagó ${discarded.value} de ${discarded.suit} al Pozo — turno de ${nextName}`
+      };
+    } else {
+      advanceTurn(room, socket.id, {
+        id: Date.now(),
+        type: 'discard',
+        actorId: socket.id,
+        text: `${player.name} descartó ${discarded.value} de ${discarded.suit}`
+      });
+    }
 
     emitRoomState(roomId);
     callback?.({ success: true });
@@ -1444,10 +1568,19 @@ io.on('connection', (socket) => {
           socket.emit('actionError', { message: 'Ya robaste una carta en este turno.' });
           return;
         }
+        if (!canPlayerDrawFromDeck(room, socket.id)) {
+          socket.emit('actionError', {
+            message: 'Hay una carta activa en el Pozo: juégala, fuérzala o pulsa "Pasar Carta" para que los demás jugadores decidan.'
+          });
+          return;
+        }
         if (room.deck.length === 0) return;
         const drawn = room.deck.shift();
         room.discard.push(drawn);
         room.hasDrawn = true;
+        room.discardOpen = true;
+        room.discardPendingQueue = [];
+        room.nextDrawerId = null;
         room.emptyPasses = 0;
         room.lastAction = {
           id: Date.now(),
@@ -1487,12 +1620,15 @@ io.on('connection', (socket) => {
         if (idx === -1) return;
         const [discarded] = player.hand.splice(idx, 1);
         room.discard.push(discarded);
-        advanceTurn(room, socket.id, {
+        room.emptyPasses = 0;
+        openDiscardOfferRound(room, socket.id);
+        const nextName = room.players[room.currentTurn]?.name || 'siguiente jugador';
+        room.lastAction = {
           id: Date.now(),
           type: 'discard',
           actorId: socket.id,
-          text: `${player.name} descartó ${discarded.value} de ${discarded.suit}`
-        });
+          text: `${player.name} pagó ${discarded.value} de ${discarded.suit} al Pozo — turno de ${nextName}`
+        };
         emitRoomState(roomId);
         if ((room.isBotMatch || room.hasBots) && !room.winner && room.currentTurn?.startsWith('bot_')) {
           runAITurn(roomId);
@@ -1573,6 +1709,57 @@ io.on('connection', (socket) => {
     }
 
     const player = room.players[socket.id];
+    if (room.gameMode === 'classic') {
+      if (room.hasDrawn) {
+        const topCard = room.discard[room.discard.length - 1];
+        openDiscardOfferRound(room, socket.id);
+        const nextName = room.players[room.currentTurn]?.name || 'siguiente jugador';
+        room.emptyPasses = 0;
+        room.lastAction = {
+          id: Date.now(),
+          type: 'turn',
+          actorId: socket.id,
+          text: topCard
+            ? `${player?.name || 'Jugador'} pasó ${topCard.value} de ${topCard.suit} — turno de ${nextName}`
+            : `${player?.name || 'Jugador'} pasó el turno a ${nextName}`
+        };
+      } else if (room.discardOpen && Array.isArray(room.discardPendingQueue) && room.discardPendingQueue.length > 0) {
+        const res = resolveOfferPass(room, socket.id);
+        if (res.drawGame) {
+          logEvent('match_winner', { roomId, gameType: 'conquian', winnerId: 'empate' });
+        } else {
+          const nextName = room.players[res.nextTurn]?.name || 'siguiente jugador';
+          room.lastAction = {
+            id: Date.now(),
+            type: 'turn',
+            actorId: socket.id,
+            text: res.burned
+              ? `Nadie tomó la carta (cerrada) — turno de ${nextName} para robar del Mazo`
+              : `${player?.name || 'Jugador'} pasó la carta — turno de ${nextName}`
+          };
+        }
+      } else if (room.deck.length > 0) {
+        return callback?.({
+          success: false,
+          error: 'Es tu turno de robar una carta del Mazo (o bajar un juego de tu mano).'
+        });
+      } else {
+        room.winner = 'empate';
+        room.winReason = 'Se agotó el mazo y ningún jugador pudo bajar.';
+        logEvent('match_winner', { roomId, gameType: 'conquian', winnerId: 'empate' });
+        emitRoomState(roomId);
+        return callback?.({ success: true });
+      }
+
+      emitRoomState(roomId);
+      callback?.({ success: true });
+
+      if ((room.isBotMatch || room.hasBots) && !room.winner && room.currentTurn?.startsWith('bot_')) {
+        runAITurn(roomId);
+      }
+      return;
+    }
+
     const playerCount = Object.keys(room.players).length;
     if (room.deck.length === 0 && !room.hasDrawn) {
       room.emptyPasses = (room.emptyPasses || 0) + 1;
