@@ -24,7 +24,10 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { playSfx, isMuted as getInitialMuted, toggleMute as toggleAudioMute } from './audio';
 import { PlayingCard } from './components/PlayingCard';
+import { GameHub } from './components/GameHub';
 import { Lobby } from './components/Lobby';
+import { EscobaGame } from './components/EscobaGame';
+import { SieteYMedioGame } from './components/SieteYMedioGame';
 import { ShopModal } from './components/ShopModal';
 import {
   ConfirmModal,
@@ -69,7 +72,7 @@ const getCardRotation = (cardId) => {
 };
 
 function App() {
-  const [inLobby, setInLobby] = useState(true);
+  const [activeGame, setActiveGame] = useState('hub');
   const [room, setRoom] = useState(null);
   const [myId, setMyId] = useState(() => socket.id || '');
   const [playerName, setPlayerName] = useState(() => localStorage.getItem('conquian_username') || '');
@@ -197,7 +200,7 @@ function App() {
         socket.emit('rejoinRoom', { roomId: saved.roomId, playerToken }, (res) => {
           if (res?.success && res.room) {
             setRoom(res.room);
-            setInLobby(false);
+            setActiveGame(res.room.gameType || 'conquian');
             addToast(`¡Reconectado a la sala ${saved.roomId}!`, 'success');
           } else {
             localStorage.removeItem('conquian_active_room');
@@ -262,6 +265,9 @@ function App() {
         if (updatedRoom.lastAction.type === 'meld' && !updatedRoom.winner) {
           playSfx('meld');
           triggerMeldStamp(updatedRoom.lastAction.text);
+        } else if (updatedRoom.lastAction.type === 'escoba' && !updatedRoom.winner) {
+          playSfx('conquian');
+          triggerMeldStamp('🧹 ¡ESCOBA!');
         } else if (updatedRoom.lastAction.type === 'conquian') {
           playSfx('conquian');
           triggerMeldStamp('🏆 ¡CONQUIÁN!');
@@ -368,6 +374,15 @@ function App() {
     }
   };
 
+  const handleRecordGameResult = useCallback(({ won, draw, xpGain = 10 }) => {
+    setXp((x) => x + xpGain);
+    if (won) {
+      setStats((s) => ({ wins: s.wins + 1, losses: s.losses, streak: s.streak + 1 }));
+    } else if (!draw) {
+      setStats((s) => ({ wins: s.wins, losses: s.losses + 1, streak: 0 }));
+    }
+  }, []);
+
   const createRoom = () => {
     if (!playerName) return addToast('Ingresa tu nombre primero.', 'warning');
     const roomId = Math.random().toString(36).substring(2, 6).toUpperCase();
@@ -375,7 +390,7 @@ function App() {
       if (res?.success) {
         localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: false }));
         setRoom(res.room);
-        setInLobby(false);
+        setActiveGame('conquian');
         addToast(`Sala ${roomId} creada. ¡Comparte el código!`, 'success');
       } else {
         addToast(res?.error || 'No se pudo crear la sala.', 'error');
@@ -393,7 +408,7 @@ function App() {
         if (res?.success) {
           localStorage.removeItem('conquian_active_room');
           setRoom(res.room);
-          setInLobby(false);
+          setActiveGame('conquian');
           const diffMeta = getDifficultyMeta(difficulty);
           addToast(`Mesa lista contra ${diffMeta.botName} (${diffMeta.label}).`, 'info');
         } else {
@@ -411,7 +426,7 @@ function App() {
       if (res?.success) {
         localStorage.setItem('conquian_active_room', JSON.stringify({ roomId: cleanCode, isBotMatch: false }));
         setRoom(res.room);
-        setInLobby(false);
+        setActiveGame(res.room.gameType || 'conquian');
         addToast(`Te uniste a la sala ${cleanCode}.`, 'success');
       } else {
         addToast(res?.error || 'No se pudo unir a la sala.', 'error');
@@ -428,13 +443,12 @@ function App() {
     setSelectedHandIds([]);
     setSelectedTableIds([]);
     setSelectedDiscard(false);
-    setInLobby(true);
     setConfirmState({ open: false });
   };
 
   const leaveRoom = () => {
     const me = room?.players?.[myId];
-    const isGameStarted = (me?.hand?.length > 0 || room?.table?.length > 0) && !room?.winner;
+    const isGameStarted = (me?.hand?.length > 0 || room?.table?.length > 0 || room?.tableCards?.length > 0) && !room?.winner;
     if (isGameStarted) {
       setConfirmState({
         open: true,
@@ -831,7 +845,73 @@ function App() {
         onCancel={() => setConfirmState({ open: false })}
       />
 
-      {(!playerName || inLobby || !room) ? (
+      {(!playerName || (activeGame === 'hub' && !room)) ? (
+        <GameHub
+          playerName={playerName}
+          onSaveName={handleSaveName}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          coins={coins}
+          stats={stats}
+          xp={xp}
+          onSelectGame={(gameId) => {
+            playSfx('select');
+            setActiveGame(gameId);
+          }}
+          onOpenShop={() => setShopOpen(true)}
+          equippedTable={equippedTable}
+          onNotifyComingSoon={(title) => addToast(`${title} estará disponible próximamente en el salón.`, 'info')}
+        />
+      ) : (room?.gameType === 'escoba' || (activeGame === 'escoba' && !room)) ? (
+        <EscobaGame
+          socket={socket}
+          myId={myId}
+          playerName={playerName}
+          playerToken={playerToken}
+          room={room}
+          setRoom={setRoom}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          coins={coins}
+          onChangeCoins={setCoins}
+          difficulty={difficulty}
+          onSelectDifficulty={setDifficulty}
+          roomInput={roomInput}
+          onChangeRoomInput={setRoomInput}
+          onOpenShop={() => setShopOpen(true)}
+          onBackToHub={() => setActiveGame('hub')}
+          equippedBack={equippedBack}
+          equippedTable={equippedTable}
+          addToast={addToast}
+          reactions={reactions}
+          meldStamp={meldStamp}
+          coinPopup={coinPopup}
+          onTriggerCoinPopup={triggerCoinPopup}
+          onOpenConfirm={(cfg) => setConfirmState({ open: true, ...cfg, onConfirm: () => { cfg.onConfirm?.(); setConfirmState({ open: false }); } })}
+          onLeaveRoom={leaveRoom}
+          xpSnapshot={xpSnapshot}
+        />
+      ) : (activeGame === 'siete' && !room) ? (
+        <SieteYMedioGame
+          playerName={playerName}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          coins={coins}
+          onChangeCoins={setCoins}
+          onRecordGameResult={handleRecordGameResult}
+          onOpenShop={() => setShopOpen(true)}
+          onBackToHub={() => setActiveGame('hub')}
+          equippedBack={equippedBack}
+          equippedTable={equippedTable}
+          addToast={addToast}
+        />
+      ) : !room ? (
         <Lobby
           playerName={playerName}
           onSaveName={handleSaveName}
@@ -853,6 +933,7 @@ function App() {
           onJoinRoom={joinRoom}
           onOpenRules={() => setRulesOpen(true)}
           onOpenShop={() => setShopOpen(true)}
+          onBackToHub={() => setActiveGame('hub')}
           equippedTable={equippedTable}
         />
       ) : (

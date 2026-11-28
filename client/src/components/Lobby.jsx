@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  ArrowLeft,
   Bot,
   BookOpen,
   Edit3,
@@ -40,6 +41,7 @@ export const Lobby = ({
   onJoinRoom,
   onOpenRules,
   onOpenShop,
+  onBackToHub,
   equippedTable = 'emerald'
 }) => {
   const [tempName, setTempName] = useState(playerName || '');
@@ -115,6 +117,11 @@ export const Lobby = ({
           <div className="lobby-header">
             <div style={{ textAlign: 'left' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                {onBackToHub && (
+                  <button className="btn btn-ghost" style={{ padding: '6px 12px' }} onClick={onBackToHub}>
+                    <ArrowLeft size={16} /> Juegos
+                  </button>
+                )}
                 <h1 className="lobby-title" style={{ margin: 0 }}>Conquián</h1>
                 <span className="pill-badge">Baraja Española</span>
               </div>

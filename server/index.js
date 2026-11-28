@@ -14,6 +14,11 @@ const {
   chooseExchangeCard,
   planAITurn
 } = require('./gameLogic');
+const {
+  isValidCapture,
+  scoreEscobaRound,
+  chooseEscobaAIMove
+} = require('./escobaLogic');
 
 const app = express();
 app.use(cors());
@@ -52,6 +57,7 @@ const clearRoomDisconnectTimers = (room) => {
 };
 
 const sanitizeRoomForPlayer = (room, viewerId) => {
+  const gameType = room.gameType || 'conquian';
   const sanitizedPlayers = {};
   for (const [playerId, player] of Object.entries(room.players)) {
     const revealHand = playerId === viewerId || Boolean(room.winner);
@@ -65,6 +71,11 @@ const sanitizeRoomForPlayer = (room, viewerId) => {
         ? player.hand
         : player.hand.map((_, idx) => ({ id: `hidden-${playerId}-${idx}`, hidden: true }))
     };
+    if (gameType === 'escoba') {
+      sanitizedPlayers[playerId].escobas = player.escobas || 0;
+      sanitizedPlayers[playerId].capturedCount = (player.captured || []).length;
+      sanitizedPlayers[playerId].captured = room.winner ? (player.captured || []) : [];
+    }
   }
 
   const sanitizedExchange = {};
@@ -80,8 +91,9 @@ const sanitizeRoomForPlayer = (room, viewerId) => {
     hidden: true
   }));
 
-  return {
+  const payload = {
     id: room.id,
+    gameType,
     isBotMatch: room.isBotMatch,
     difficulty: room.difficulty,
     gameMode: room.gameMode,
@@ -106,6 +118,14 @@ const sanitizeRoomForPlayer = (room, viewerId) => {
     turnNumber: room.turnNumber,
     gameId: room.gameId
   };
+
+  if (gameType === 'escoba') {
+    payload.tableCards = room.tableCards || [];
+    payload.scoreBreakdown = room.scoreBreakdown || null;
+    payload.lastCapturerId = room.lastCapturerId || null;
+  }
+
+  return payload;
 };
 
 const emitRoomState = (roomId) => {
@@ -343,6 +363,130 @@ const runAITurn = (roomId) => {
   }, 650);
 };
 
+const applyEscobaMove = (room, actorId, handCard, selectedTableCards = []) => {
+  const actor = room.players[actorId];
+  if (!actor) return;
+
+  actor.hand = actor.hand.filter(c => c.id !== handCard.id);
+
+  if (selectedTableCards.length > 0) {
+    const capturedIds = new Set(selectedTableCards.map(c => c.id));
+    room.tableCards = room.tableCards.filter(c => !capturedIds.has(c.id));
+    actor.captured = [...(actor.captured || []), handCard, ...selectedTableCards];
+    room.lastCapturerId = actorId;
+
+    if (room.tableCards.length === 0) {
+      actor.escobas = (actor.escobas || 0) + 1;
+      room.lastAction = {
+        id: Date.now(),
+        type: 'escoba',
+        actorId,
+        text: `🧹 ¡ESCOBA de ${actor.name}! (+1 punto)`
+      };
+    } else {
+      room.lastAction = {
+        id: Date.now(),
+        type: 'meld',
+        actorId,
+        text: `${actor.name} capturó ${1 + selectedTableCards.length} cartas (15)`
+      };
+    }
+  } else {
+    room.tableCards.push(handCard);
+    room.lastAction = {
+      id: Date.now(),
+      type: 'discard',
+      actorId,
+      text: `${actor.name} soltó ${handCard.value} de ${handCard.suit} en la mesa`
+    };
+  }
+};
+
+const finishEscobaTurn = (room, actorId) => {
+  const playerIds = Object.keys(room.players);
+  const nextTurn = playerIds.find(id => id !== actorId) || actorId;
+  const allHandsEmpty = Object.values(room.players).every(p => p.hand.length === 0);
+
+  if (allHandsEmpty) {
+    if (room.deck.length >= 6) {
+      for (const pid of playerIds) {
+        for (let i = 0; i < 3; i++) {
+          if (room.deck.length > 0) room.players[pid].hand.push(room.deck.shift());
+        }
+      }
+      room.currentTurn = nextTurn;
+      room.turnNumber = (room.turnNumber || 1) + 1;
+      room.lastAction = {
+        id: Date.now(),
+        type: 'deal',
+        text: `${room.lastAction?.text || 'Tanda completa'} • Nueva mano de 3 cartas (${room.deck.length} en mazo)`
+      };
+    } else {
+      if (room.tableCards.length > 0 && room.lastCapturerId && room.players[room.lastCapturerId]) {
+        room.players[room.lastCapturerId].captured = [
+          ...(room.players[room.lastCapturerId].captured || []),
+          ...room.tableCards
+        ];
+        room.tableCards = [];
+      }
+      const scored = scoreEscobaRound(room.players);
+      room.scoreBreakdown = scored.byPlayer;
+      room.winner = scored.winner;
+      room.aiThinking = false;
+      if (scored.winner === 'empate') {
+        room.winReason = 'Empate en puntuación final de Escoba del 15.';
+      } else {
+        const w = scored.byPlayer[scored.winner];
+        room.winReason = `${w.name} ganó con ${w.totalPoints} puntos en Escoba del 15.`;
+      }
+      room.lastAction = {
+        id: Date.now(),
+        type: 'conquian',
+        text: room.winReason
+      };
+    }
+  } else {
+    room.currentTurn = nextTurn;
+    room.turnNumber = (room.turnNumber || 1) + 1;
+  }
+};
+
+const runEscobaAITurn = (roomId) => {
+  const initialRoom = rooms[roomId];
+  if (!initialRoom || initialRoom.gameType !== 'escoba' || !initialRoom.isBotMatch || initialRoom.winner) return;
+
+  const botId = Object.keys(initialRoom.players).find(id => id.startsWith('bot_'));
+  if (!botId) return;
+
+  const currentGameId = initialRoom.gameId;
+  const bot = initialRoom.players[botId];
+  if (!bot || bot.hand.length === 0) return;
+
+  initialRoom.aiThinking = true;
+  initialRoom.lastAction = {
+    id: Date.now(),
+    type: 'ai',
+    actorId: botId,
+    text: `${bot.name} está buscando suma 15...`
+  };
+  emitRoomState(roomId);
+
+  setTimeout(() => {
+    const room = rooms[roomId];
+    if (!room || room.gameId !== currentGameId || room.winner || room.currentTurn !== botId) return;
+    const botPlayer = room.players[botId];
+    if (!botPlayer || botPlayer.hand.length === 0) return;
+
+    const move = chooseEscobaAIMove(botPlayer.hand, room.tableCards, room.difficulty);
+    if (move && move.handCard) {
+      applyEscobaMove(room, botId, move.handCard, move.tableCards || []);
+    }
+    room.aiThinking = false;
+    finishEscobaTurn(room, botId);
+    emitRoomState(roomId);
+  }, 850);
+};
+
 io.on('connection', (socket) => {
   socket.on('createRoom', ({ roomId, playerName, isBotMatch, difficulty = 'medium', gameMode = 'classic', playerToken }, callback) => {
     if (!roomId || rooms[roomId]) {
@@ -354,6 +498,7 @@ io.on('connection', (socket) => {
 
     rooms[roomId] = {
       id: roomId,
+      gameType: 'conquian',
       isBotMatch: Boolean(isBotMatch),
       difficulty: diffCfg.id,
       gameMode: normalizedMode,
@@ -403,6 +548,71 @@ io.on('connection', (socket) => {
     callback?.({ success: true, room: sanitizeRoomForPlayer(rooms[roomId], socket.id) });
   });
 
+  socket.on('createEscobaRoom', ({ roomId, playerName, isBotMatch, difficulty = 'medium', playerToken }, callback) => {
+    if (!roomId || rooms[roomId]) {
+      return callback?.({ success: false, error: 'La sala ya existe o es inválida' });
+    }
+
+    const diffCfg = getDifficultyConfig(difficulty);
+    rooms[roomId] = {
+      id: roomId,
+      gameType: 'escoba',
+      isBotMatch: Boolean(isBotMatch),
+      difficulty: diffCfg.id,
+      gameMode: 'escoba',
+      stake: isBotMatch ? diffCfg.stake : 50,
+      reward: isBotMatch ? diffCfg.reward : 100,
+      xpWin: isBotMatch ? diffCfg.xpWin : 80,
+      xpLoss: isBotMatch ? diffCfg.xpLoss : 25,
+      players: {},
+      deck: [],
+      tableCards: [],
+      discard: [],
+      table: [],
+      currentTurn: null,
+      hasDrawn: false,
+      mustDiscard: false,
+      winner: null,
+      winReason: null,
+      phase: 'lobby',
+      exchangeSelections: {},
+      lastCapturerId: null,
+      scoreBreakdown: null,
+      lastAction: null,
+      aiThinking: false,
+      turnNumber: 1,
+      gameId: null,
+      disconnectTimers: {}
+    };
+
+    socket.join(roomId);
+    rooms[roomId].players[socket.id] = {
+      id: socket.id,
+      token: playerToken || socket.id,
+      name: playerName || 'Jugador 1',
+      isBot: false,
+      disconnected: false,
+      hand: [],
+      captured: [],
+      escobas: 0
+    };
+
+    if (isBotMatch) {
+      rooms[roomId].players['bot_1'] = {
+        id: 'bot_1',
+        token: 'bot_1',
+        name: diffCfg.botName,
+        isBot: true,
+        disconnected: false,
+        hand: [],
+        captured: [],
+        escobas: 0
+      };
+    }
+
+    callback?.({ success: true, room: sanitizeRoomForPlayer(rooms[roomId], socket.id) });
+  });
+
   socket.on('joinRoom', ({ roomId, playerName, playerToken }, callback) => {
     const room = rooms[roomId];
     if (room && Object.keys(room.players).length < 2 && !room.isBotMatch) {
@@ -412,7 +622,9 @@ io.on('connection', (socket) => {
         name: playerName || 'Jugador 2',
         isBot: false,
         disconnected: false,
-        hand: []
+        hand: [],
+        captured: [],
+        escobas: 0
       };
       socket.join(roomId);
       callback?.({ success: true, room: sanitizeRoomForPlayer(room, socket.id) });
@@ -452,6 +664,7 @@ io.on('connection', (socket) => {
       }
       if (room.currentTurn === oldSocketId) room.currentTurn = socket.id;
       if (room.winner === oldSocketId) room.winner = socket.id;
+      if (room.lastCapturerId === oldSocketId) room.lastCapturerId = socket.id;
       if (room.exchangeSelections && Object.prototype.hasOwnProperty.call(room.exchangeSelections, oldSocketId)) {
         room.exchangeSelections[socket.id] = room.exchangeSelections[oldSocketId];
         delete room.exchangeSelections[oldSocketId];
@@ -1103,6 +1316,86 @@ io.on('connection', (socket) => {
 
     if (room.isBotMatch && !room.winner) {
       runAITurn(roomId);
+    }
+  });
+
+  socket.on('dealEscoba', ({ roomId }) => {
+    const room = rooms[roomId];
+    if (!room || room.gameType !== 'escoba') return;
+    if (Object.keys(room.players).length < 2 && !room.isBotMatch) return;
+
+    room.deck = generateDeck();
+    room.tableCards = [];
+    room.winner = null;
+    room.winReason = null;
+    room.scoreBreakdown = null;
+    room.lastCapturerId = null;
+    room.aiThinking = false;
+    room.turnNumber = 1;
+    room.phase = 'playing';
+    room.gameId = Date.now();
+    room.currentTurn = Object.keys(room.players).find(id => !id.startsWith('bot_')) || Object.keys(room.players)[0];
+
+    for (const pid of Object.keys(room.players)) {
+      room.players[pid].hand = [];
+      room.players[pid].captured = [];
+      room.players[pid].escobas = 0;
+      for (let i = 0; i < 3; i++) {
+        room.players[pid].hand.push(room.deck.shift());
+      }
+    }
+
+    for (let i = 0; i < 4; i++) {
+      room.tableCards.push(room.deck.shift());
+    }
+
+    room.lastAction = {
+      id: Date.now(),
+      type: 'deal',
+      text: '¡Cartas repartidas! Captura cartas en mesa que sumen 15'
+    };
+
+    emitRoomState(roomId);
+  });
+
+  socket.on('playEscobaCard', ({ roomId, cardId, tableCardIds = [] }, callback) => {
+    const room = rooms[roomId];
+    if (!room || room.gameType !== 'escoba' || room.phase !== 'playing' || room.winner) {
+      return callback?.({ success: false, error: 'La partida de Escoba no está activa.' });
+    }
+    if (room.currentTurn !== socket.id) {
+      return callback?.({ success: false, error: '¡Espera tu turno!' });
+    }
+
+    const player = room.players[socket.id];
+    const handCard = player?.hand.find(c => c.id === cardId);
+    if (!handCard) {
+      return callback?.({ success: false, error: 'Carta no encontrada en tu mano.' });
+    }
+
+    const uniqueTableIds = [...new Set(tableCardIds)];
+    const selectedTableCards = uniqueTableIds
+      .map(id => room.tableCards.find(c => c.id === id))
+      .filter(Boolean);
+
+    if (selectedTableCards.length !== uniqueTableIds.length) {
+      return callback?.({ success: false, error: 'Alguna carta seleccionada ya no está en la mesa.' });
+    }
+
+    if (selectedTableCards.length > 0 && !isValidCapture(handCard, selectedTableCards)) {
+      return callback?.({
+        success: false,
+        error: 'La suma de tu carta más las seleccionadas debe dar exactamente 15.'
+      });
+    }
+
+    applyEscobaMove(room, socket.id, handCard, selectedTableCards);
+    finishEscobaTurn(room, socket.id);
+    emitRoomState(roomId);
+    callback?.({ success: true });
+
+    if (room.isBotMatch && !room.winner && room.currentTurn !== socket.id) {
+      runEscobaAITurn(roomId);
     }
   });
 

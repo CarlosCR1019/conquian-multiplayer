@@ -438,3 +438,81 @@ export const getPlayerProgress = (totalXp = 0) => {
     totalXp
   };
 };
+
+export const createSpanishDeck = () => {
+  const deck = [];
+  for (const suit of SUITS) {
+    for (const value of VALUES) {
+      deck.push({ id: `${suit}-${value}`, suit, value });
+    }
+  }
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
+};
+
+export const getEscobaValue = (card) => {
+  if (!card) return 0;
+  if (card.value >= 1 && card.value <= 7) return card.value;
+  if (card.value === 10) return 8;
+  if (card.value === 11) return 9;
+  if (card.value === 12) return 10;
+  return 0;
+};
+
+export const findEscobaCaptureHint = (hand, tableCards) => {
+  if (!Array.isArray(hand) || !Array.isArray(tableCards) || tableCards.length === 0) return null;
+
+  const candidates = [];
+  for (const handCard of hand) {
+    const target = 15 - getEscobaValue(handCard);
+    if (target <= 0) continue;
+
+    const current = [];
+    const dfs = (startIdx, remaining) => {
+      if (remaining === 0 && current.length > 0) {
+        const all = [handCard, ...current];
+        const isEscoba = current.length === tableCards.length;
+        const hasSevenOros = all.some(c => c.id === 'oros-7');
+        const orosCount = all.filter(c => c.suit === 'oros').length;
+        candidates.push({
+          handCardId: handCard.id,
+          tableCardIds: current.map(c => c.id),
+          isEscoba,
+          hasSevenOros,
+          orosCount,
+          count: all.length
+        });
+        return;
+      }
+      if (remaining <= 0) return;
+      for (let i = startIdx; i < tableCards.length; i++) {
+        const val = getEscobaValue(tableCards[i]);
+        if (val > remaining) continue;
+        current.push(tableCards[i]);
+        dfs(i + 1, remaining - val);
+        current.pop();
+      }
+    };
+    dfs(0, target);
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => {
+    if (a.isEscoba !== b.isEscoba) return b.isEscoba ? 1 : -1;
+    if (a.hasSevenOros !== b.hasSevenOros) return b.hasSevenOros ? 1 : -1;
+    if (a.orosCount !== b.orosCount) return b.orosCount - a.orosCount;
+    return b.count - a.count;
+  });
+  return candidates[0];
+};
+
+export const getSieteYMedioValue = (card) => {
+  if (!card) return 0;
+  if (card.value >= 1 && card.value <= 7) return card.value;
+  if (card.value >= 10 && card.value <= 12) return 0.5;
+  return 0;
+};
+
