@@ -27,7 +27,13 @@ import { PlayingCard } from './components/PlayingCard';
 import { GameHub } from './components/GameHub';
 import { Lobby } from './components/Lobby';
 import { EscobaGame } from './components/EscobaGame';
+import { BriscaGame } from './components/BriscaGame';
 import { SieteYMedioGame } from './components/SieteYMedioGame';
+import { BlackjackGame } from './components/BlackjackGame';
+import { TexasHoldemGame } from './components/TexasHoldemGame';
+import { VideoPokerGame } from './components/VideoPokerGame';
+import { SolitaireGame } from './components/SolitaireGame';
+import { HiLoGame } from './components/HiLoGame';
 import { ShopModal } from './components/ShopModal';
 import {
   ConfirmModal,
@@ -895,9 +901,106 @@ function App() {
           onLeaveRoom={leaveRoom}
           xpSnapshot={xpSnapshot}
         />
+      ) : (activeGame === 'brisca' && !room) ? (
+        <BriscaGame
+          playerName={playerName}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          coins={coins}
+          onChangeCoins={setCoins}
+          onRecordGameResult={handleRecordGameResult}
+          difficulty={difficulty}
+          onSelectDifficulty={setDifficulty}
+          onOpenShop={() => setShopOpen(true)}
+          onBackToHub={() => setActiveGame('hub')}
+          equippedBack={equippedBack}
+          equippedTable={equippedTable}
+          addToast={addToast}
+        />
       ) : (activeGame === 'siete' && !room) ? (
         <SieteYMedioGame
           playerName={playerName}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          coins={coins}
+          onChangeCoins={setCoins}
+          onRecordGameResult={handleRecordGameResult}
+          onOpenShop={() => setShopOpen(true)}
+          onBackToHub={() => setActiveGame('hub')}
+          equippedBack={equippedBack}
+          equippedTable={equippedTable}
+          addToast={addToast}
+        />
+      ) : (activeGame === 'blackjack' && !room) ? (
+        <BlackjackGame
+          playerName={playerName}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          coins={coins}
+          onChangeCoins={setCoins}
+          onRecordGameResult={handleRecordGameResult}
+          onOpenShop={() => setShopOpen(true)}
+          onBackToHub={() => setActiveGame('hub')}
+          equippedBack={equippedBack}
+          equippedTable={equippedTable}
+          addToast={addToast}
+        />
+      ) : (activeGame === 'poker' && !room) ? (
+        <TexasHoldemGame
+          playerName={playerName}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          coins={coins}
+          onChangeCoins={setCoins}
+          onRecordGameResult={handleRecordGameResult}
+          difficulty={difficulty}
+          onSelectDifficulty={setDifficulty}
+          onOpenShop={() => setShopOpen(true)}
+          onBackToHub={() => setActiveGame('hub')}
+          equippedBack={equippedBack}
+          equippedTable={equippedTable}
+          addToast={addToast}
+        />
+      ) : (activeGame === 'videopoker' && !room) ? (
+        <VideoPokerGame
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          coins={coins}
+          onChangeCoins={setCoins}
+          onRecordGameResult={handleRecordGameResult}
+          onOpenShop={() => setShopOpen(true)}
+          onBackToHub={() => setActiveGame('hub')}
+          equippedBack={equippedBack}
+          equippedTable={equippedTable}
+          addToast={addToast}
+        />
+      ) : (activeGame === 'solitaire' && !room) ? (
+        <SolitaireGame
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          coins={coins}
+          onChangeCoins={setCoins}
+          onRecordGameResult={handleRecordGameResult}
+          onOpenShop={() => setShopOpen(true)}
+          onBackToHub={() => setActiveGame('hub')}
+          equippedBack={equippedBack}
+          equippedTable={equippedTable}
+          addToast={addToast}
+        />
+      ) : (activeGame === 'hilo' && !room) ? (
+        <HiLoGame
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           muted={muted}

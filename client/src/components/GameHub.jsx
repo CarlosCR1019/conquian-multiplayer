@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { getPlayerProgress } from '../utils/gameHelpers';
 
-const PLAYABLE_GAMES = [
+const SPANISH_GAMES = [
   {
     id: 'conquian',
     title: 'Conquián',
@@ -32,32 +32,88 @@ const PLAYABLE_GAMES = [
     id: 'escoba',
     title: 'Escoba del 15',
     icon: '🧹',
-    badge: '¡Nuevo!',
+    badge: '1v1 Online + IA',
     badgeType: 'emerald',
     tags: ['1v1 Online', '3 Niveles IA', 'Suma 15'],
-    description: 'Captura cartas de la mesa sumando exactamente 15 puntos y barre el paño para hacer Escobas.',
+    description: 'Captura cartas sumando exactamente 15 puntos y barre el paño para hacer Escobas.',
     cta: 'Entrar a Escoba'
+  },
+  {
+    id: 'brisca',
+    title: 'Brisca',
+    icon: '⚔️',
+    badge: '¡Nuevo!',
+    badgeType: 'emerald',
+    tags: ['3 Niveles IA', 'Triunfo', '120 Puntos'],
+    description: 'Clásico español de bazas y palo de triunfo. Junta más de 60 puntos para ganar.',
+    cta: 'Jugar Brisca'
   },
   {
     id: 'siete',
     title: 'Siete y Medio',
     icon: '🃏',
-    badge: '¡Nuevo! • Express',
+    badge: 'Express 2.5x',
     badgeType: 'blue',
-    tags: ['vs Banca', 'Apuestas 2.5x', 'Partida Rápida'],
-    description: 'Acércate a 7.5 sin pasarte usando figuras de medio punto y vence a la Banca.',
+    tags: ['vs Banca', 'Figuras 0.5', 'Pago 2.5x'],
+    description: 'Acércate a 7.5 sin pasarte y vence a la Banca con Siete y Medio Real.',
     cta: 'Jugar Ahora'
   }
 ];
 
-const UPCOMING_GAMES = [
+const ENGLISH_GAMES = [
   {
-    id: 'brisca',
-    title: 'Brisca',
-    icon: '⚔️',
-    subtitle: 'Bazas y Palo de Triunfo',
-    description: 'Estrategia clásica española por puntos y arrastre.'
+    id: 'blackjack',
+    title: 'Blackjack 21',
+    icon: '♠️',
+    badge: '¡Nuevo! • Casino',
+    badgeType: 'gold',
+    tags: ['Ases 1/11', 'Doblar 2x', 'Natural 2.5x'],
+    description: 'Alcanza 21 antes que el crupier sin pasarte. Incluye Doblar y Blackjack 3:2.',
+    cta: 'Jugar 21'
   },
+  {
+    id: 'poker',
+    title: "Texas Hold'em",
+    icon: '🤠',
+    badge: '¡Nuevo! • 1v1 IA',
+    badgeType: 'emerald',
+    tags: ['Heads-Up', '3 Niveles IA', 'Sin Límite'],
+    description: 'Duelo de póker No-Limit frente a la IA con ciegas, subidas, All-In y Showdown.',
+    cta: 'Ir a la Mesa'
+  },
+  {
+    id: 'videopoker',
+    title: 'Video Poker',
+    icon: '🎰',
+    badge: '¡Nuevo! • 250x',
+    badgeType: 'blue',
+    tags: ['Jotas o Mejor', 'Guardar Cartas', 'Tabla 250x'],
+    description: 'Conserva tus mejores cartas, cambia el resto y cobra premios hasta Escalera Real.',
+    cta: 'Jugar Video Poker'
+  },
+  {
+    id: 'solitaire',
+    title: 'Solitario Klondike',
+    icon: '🂡',
+    badge: '¡Nuevo! • Clásico',
+    badgeType: 'emerald',
+    tags: ['7 Columnas', 'Auto-Base', '+150 🪙'],
+    description: 'Ordena las 52 cartas en las 4 bases del As al Rey. Incluye botón Auto-Base.',
+    cta: 'Jugar Solitario'
+  },
+  {
+    id: 'hilo',
+    title: 'Mayor o Menor',
+    icon: '📈',
+    badge: '¡Nuevo! • Racha',
+    badgeType: 'gold',
+    tags: ['Multiplicador Dinámico', 'Hasta 6x', 'Cash-Out'],
+    description: 'Adivina si la siguiente carta será mayor o menor, multiplica tu bote y cobra a tiempo.',
+    cta: 'Probar Suerte'
+  }
+];
+
+const UPCOMING_GAMES = [
   {
     id: 'domino',
     title: 'Dominó Mexicano',
@@ -91,6 +147,7 @@ export const GameHub = ({
 }) => {
   const [tempName, setTempName] = useState(playerName || '');
   const [editingName, setEditingName] = useState(false);
+  const [deckFilter, setDeckFilter] = useState('all'); // all | spanish | english
 
   const progress = getPlayerProgress(xp);
 
@@ -111,12 +168,12 @@ export const GameHub = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.2 }}
             className="lobby-box glass"
-            style={{ maxWidth: '440px' }}
+            style={{ maxWidth: '450px' }}
           >
-            <div className="lobby-emblem">🪙 🏆 ⚔️ 🌿</div>
+            <div className="lobby-emblem">🪙 ♠ ♥ ♦ ♣</div>
             <h1 className="lobby-title" style={{ fontSize: '3rem', marginBottom: '6px' }}>Salón Clásico</h1>
             <p style={{ color: 'var(--text-muted)', marginBottom: '12px' }}>
-              Conquián • Escoba del 15 • Siete y Medio
+              9 Juegos de Baraja Española e Inglesa
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -148,6 +205,31 @@ export const GameHub = ({
     );
   }
 
+  const renderGameCard = (game) => (
+    <motion.div key={game.id} whileHover={{ y: -4 }} className="game-card">
+      <div className="game-card-top">
+        <span className="game-card-icon">{game.icon}</span>
+        <span className={`game-badge game-badge-${game.badgeType}`}>{game.badge}</span>
+      </div>
+      <h3 className="game-card-title">{game.title}</h3>
+      <p className="game-card-desc">{game.description}</p>
+      <div className="game-tags">
+        {game.tags.map((tag) => (
+          <span key={tag} className="count-chip">{tag}</span>
+        ))}
+      </div>
+      <button
+        type="button"
+        className={`btn ${game.badgeType === 'gold' ? 'btn-gold' : game.badgeType === 'emerald' ? 'btn-emerald' : ''}`}
+        style={{ width: '100%', justifyContent: 'center', marginTop: 'auto' }}
+        onClick={() => onSelectGame(game.id)}
+      >
+        <span>{game.cta}</span>
+        <ArrowRight size={16} />
+      </button>
+    </motion.div>
+  );
+
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
       <div className="lobby lobby-scrollable">
@@ -162,10 +244,10 @@ export const GameHub = ({
             <div style={{ textAlign: 'left' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 <h1 className="lobby-title" style={{ margin: 0 }}>Salón Clásico</h1>
-                <span className="pill-badge">Baraja Española</span>
+                <span className="pill-badge">9 Juegos Disponibles</span>
               </div>
               <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', marginTop: '4px' }}>
-                Elige un juego de mesa — tus monedas, XP y colección se comparten en todo el salón
+                Baraja Española e Inglesa — tus monedas, XP y colección se comparten en todo el salón
               </p>
             </div>
 
@@ -263,45 +345,52 @@ export const GameHub = ({
             </div>
           </div>
 
-          {/* Playable Games */}
-          <div className="section-block">
-            <div className="section-label">
-              <Crown size={15} /> Juegos Disponibles
-            </div>
-            <div className="hub-grid">
-              {PLAYABLE_GAMES.map((game) => (
-                <motion.div
-                  key={game.id}
-                  whileHover={{ y: -4 }}
-                  className="game-card"
-                >
-                  <div className="game-card-top">
-                    <span className="game-card-icon">{game.icon}</span>
-                    <span className={`game-badge game-badge-${game.badgeType}`}>{game.badge}</span>
-                  </div>
-
-                  <h3 className="game-card-title">{game.title}</h3>
-                  <p className="game-card-desc">{game.description}</p>
-
-                  <div className="game-tags">
-                    {game.tags.map((tag) => (
-                      <span key={tag} className="count-chip">{tag}</span>
-                    ))}
-                  </div>
-
-                  <button
-                    type="button"
-                    className={`btn ${game.id === 'conquian' ? 'btn-gold' : game.id === 'escoba' ? 'btn-emerald' : ''}`}
-                    style={{ width: '100%', justifyContent: 'center', marginTop: 'auto' }}
-                    onClick={() => onSelectGame(game.id)}
-                  >
-                    <span>{game.cta}</span>
-                    <ArrowRight size={16} />
-                  </button>
-                </motion.div>
-              ))}
-            </div>
+          {/* Deck Filter Tabs */}
+          <div className="hub-tabs">
+            <button
+              type="button"
+              className={`hub-tab ${deckFilter === 'all' ? 'active' : ''}`}
+              onClick={() => setDeckFilter('all')}
+            >
+              Todos (9)
+            </button>
+            <button
+              type="button"
+              className={`hub-tab ${deckFilter === 'spanish' ? 'active' : ''}`}
+              onClick={() => setDeckFilter('spanish')}
+            >
+              🪙 Baraja Española (4)
+            </button>
+            <button
+              type="button"
+              className={`hub-tab ${deckFilter === 'english' ? 'active' : ''}`}
+              onClick={() => setDeckFilter('english')}
+            >
+              ♠️ Baraja Inglesa (5)
+            </button>
           </div>
+
+          {(deckFilter === 'all' || deckFilter === 'spanish') && (
+            <div className="section-block">
+              <div className="section-label">
+                <Crown size={15} /> Baraja Española (40 Cartas)
+              </div>
+              <div className="hub-grid">
+                {SPANISH_GAMES.map(renderGameCard)}
+              </div>
+            </div>
+          )}
+
+          {(deckFilter === 'all' || deckFilter === 'english') && (
+            <div className="section-block">
+              <div className="section-label">
+                <span>♠️</span> Baraja Inglesa (52 Cartas)
+              </div>
+              <div className="hub-grid">
+                {ENGLISH_GAMES.map(renderGameCard)}
+              </div>
+            </div>
+          )}
 
           {/* Upcoming Games */}
           <div className="section-block">

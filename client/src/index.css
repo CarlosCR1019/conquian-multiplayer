@@ -1850,6 +1850,245 @@ body {
   box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.45);
 }
 
+.coin-loss {
+  color: #f87171 !important;
+}
+.economy-line {
+  font-size: 0.82rem !important;
+  margin-top: 4px !important;
+  color: #e2e8f0 !important;
+}
+
+/* Hub Deck Tabs */
+.hub-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hub-tab {
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--text-muted);
+  font-family: 'Outfit', sans-serif;
+  font-weight: 700;
+  font-size: 0.86rem;
+  cursor: pointer;
+  transition: all 0.18s;
+}
+.hub-tab.active {
+  background: rgba(251, 191, 36, 0.2);
+  border-color: var(--gold);
+  color: var(--text-main);
+}
+
+/* English Playing Card */
+.english-card {
+  background: linear-gradient(155deg, #ffffff 0%, #f8fafc 75%, #e2e8f0 100%);
+  border-color: #cbd5e1;
+}
+.playing-card.card-mini {
+  width: 60px;
+  height: 86px;
+  border-radius: 8px;
+}
+.english-corner {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 0.95;
+  z-index: 3;
+}
+.english-corner.top-left {
+  top: 5px;
+  left: 6px;
+}
+.english-corner.bottom-right {
+  bottom: 5px;
+  right: 6px;
+  transform: rotate(180deg);
+}
+.english-rank {
+  font-family: 'Cinzel', serif;
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+.card-compact .english-rank {
+  font-size: 0.82rem;
+}
+.card-mini .english-rank {
+  font-size: 0.78rem;
+}
+.english-suit-sm {
+  font-size: 0.85rem;
+}
+.card-mini .english-suit-sm {
+  font-size: 0.68rem;
+}
+.english-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.english-suit-lg {
+  font-size: 2.5rem;
+  line-height: 1;
+}
+.english-suit-lg.ace-suit {
+  font-size: 3.1rem;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.2));
+}
+.card-compact .english-suit-lg {
+  font-size: 1.7rem;
+}
+.card-mini .english-suit-lg {
+  font-size: 1.45rem;
+}
+.english-court-badge {
+  width: 48px;
+  height: 68px;
+  border: 1.5px solid;
+  border-radius: 8px;
+  background: rgba(251, 191, 36, 0.08);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.card-compact .english-court-badge {
+  width: 34px;
+  height: 48px;
+}
+.card-mini .english-court-badge {
+  width: 30px;
+  height: 42px;
+}
+.english-court-icon {
+  font-size: 1.65rem;
+  line-height: 1;
+}
+.card-mini .english-court-icon {
+  font-size: 1.1rem;
+}
+.english-court-suit {
+  font-size: 0.9rem;
+}
+
+/* Video Poker */
+.vp-paytable {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px 14px;
+  padding: 12px 16px;
+}
+.vp-pay-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.82rem;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: var(--text-muted);
+}
+.vp-pay-row.hit {
+  background: rgba(251, 191, 36, 0.22);
+  color: #fde68a;
+  font-weight: 700;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+}
+.hold-tag {
+  margin-bottom: 6px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-muted);
+}
+.hold-tag.active {
+  background: #10b981;
+  color: #fff;
+}
+
+/* Solitaire Klondike */
+.solitaire-board {
+  flex: 1;
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 14px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow-y: auto;
+}
+.solitaire-top-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.solitaire-stock-waste,
+.solitaire-foundations {
+  display: flex;
+  gap: 10px;
+}
+.solitaire-slot {
+  width: 60px;
+  height: 86px;
+  border-radius: 8px;
+  border: 2px dashed rgba(255, 255, 255, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.foundation-slot {
+  border-color: rgba(251, 191, 36, 0.38);
+}
+.solitaire-empty-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  gap: 2px;
+}
+.solitaire-columns {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 10px;
+  min-height: 360px;
+}
+.solitaire-column {
+  position: relative;
+  min-height: 320px;
+  display: flex;
+  justify-content: center;
+}
+.solitaire-stack-item {
+  position: absolute;
+}
+.solitaire-empty-col {
+  width: 60px;
+  height: 86px;
+  border-radius: 8px;
+  border: 2px dashed rgba(255, 255, 255, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-family: 'Cinzel', serif;
+  font-weight: 800;
+  cursor: pointer;
+}
+
 /* Responsive */
 @media (max-width: 820px) {
   .difficulty-grid,
@@ -1857,6 +2096,18 @@ body {
   .hub-grid,
   .hub-upcoming-grid {
     grid-template-columns: 1fr;
+  }
+  .vp-paytable {
+    grid-template-columns: 1fr 1fr;
+  }
+  .solitaire-columns {
+    gap: 4px;
+  }
+  .playing-card.card-mini,
+  .solitaire-slot,
+  .solitaire-empty-col {
+    width: 44px;
+    height: 66px;
   }
   .mode-grid,
   .rules-grid {
