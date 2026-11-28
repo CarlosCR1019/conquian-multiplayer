@@ -2,10 +2,16 @@ import { useId } from 'react';
 import { motion } from 'framer-motion';
 import { SUIT_META, getCardShortLabel } from '../utils/gameHelpers';
 
-const COURT_ART = {
-  10: './art/sota.png',
-  11: './art/caballo.png',
-  12: './art/rey.png'
+const COURT_RANK_KEY = {
+  10: 'sota',
+  11: 'caballo',
+  12: 'rey'
+};
+
+const getSpanishCourtArt = (value, suit) => {
+  const rankKey = COURT_RANK_KEY[value];
+  if (!rankKey || !suit) return null;
+  return `./art/spanish/${rankKey}-${suit}.webp`;
 };
 
 export const SuitIcon = ({ suit, size = 44 }) => {
@@ -191,6 +197,7 @@ export const PlayingCard = ({
   highlighted = false,
   disabled = false,
   compact = false,
+  mini = false,
   dealIndex = 0,
   fanAngle = 0,
   rotation = 0,
@@ -200,6 +207,7 @@ export const PlayingCard = ({
 }) => {
   const isHidden = faceDown || !card || card.hidden;
   const delay = Math.min(dealIndex * 0.032, 0.28);
+  const sizeClass = mini ? 'card-mini' : compact ? 'card-compact' : '';
 
   if (isHidden) {
     return (
@@ -209,7 +217,7 @@ export const PlayingCard = ({
         animate={{ opacity: 1, scale: 1, y: 0, rotate: fanAngle || rotation }}
         exit={{ opacity: 0, scale: 0.75 }}
         transition={{ type: 'spring', stiffness: 320, damping: 22, delay }}
-        className={`playing-card facedown back-${cardBack} ${compact ? 'card-compact' : ''} ${highlighted ? 'card-highlighted' : ''}`}
+        className={`playing-card facedown back-${cardBack} ${sizeClass} ${highlighted ? 'card-highlighted' : ''}`}
         draggable={Boolean(onDragStart) && !disabled}
         onDragStart={onDragStart}
         onClick={onClick}
@@ -229,7 +237,8 @@ export const PlayingCard = ({
 
   const suitInfo = SUIT_META[card.suit] || { color: '#1e293b', label: card.suit, pintaCuts: 0 };
   const figureTag = getCardShortLabel(card.value);
-  const courtSrc = COURT_ART[card.value];
+  const courtSrc = getSpanishCourtArt(card.value, card.suit);
+  const isSmallCard = compact || mini;
   const pips = PIP_LAYOUTS[card.value];
   const targetRotation = selected ? 0 : (fanAngle || rotation);
 
@@ -247,7 +256,7 @@ export const PlayingCard = ({
       whileHover={!disabled && onClick ? { y: selected ? -22 : -10, scale: 1.05 } : undefined}
       exit={{ opacity: 0, scale: 0.78, y: -16 }}
       transition={{ type: 'spring', stiffness: 340, damping: 24, delay }}
-      className={`playing-card spanish-card ${compact ? 'card-compact' : ''} ${selected ? 'card-selected' : ''} ${highlighted ? 'card-highlighted' : ''}`}
+      className={`playing-card spanish-card suit-${card.suit} ${courtSrc ? 'is-court' : ''} ${sizeClass} ${selected ? 'card-selected' : ''} ${highlighted ? 'card-highlighted' : ''}`}
       draggable={Boolean(onDragStart) && !disabled}
       onDragStart={onDragStart}
       onClick={!disabled ? onClick : undefined}
@@ -266,26 +275,33 @@ export const PlayingCard = ({
       {/* Esquina superior izquierda */}
       <div className="card-corner top-left" style={{ color: suitInfo.color }}>
         <span className="card-value">{card.value}</span>
-        {figureTag && !compact && <span className="card-figure-tag">{figureTag}</span>}
+        {figureTag && !isSmallCard && <span className="card-figure-tag">{figureTag}</span>}
         <span className="card-mini-suit">
-          <SuitIcon suit={card.suit} size={compact ? 10 : 13} />
+          <SuitIcon suit={card.suit} size={mini ? 9 : compact ? 10 : 13} />
         </span>
       </div>
 
       {/* Centro artístico según carta */}
       {courtSrc ? (
-        <div className="court-art-wrap">
+        <div
+          className="court-art-wrap"
+          style={{
+            borderColor: suitInfo.color,
+            backgroundColor: '#faf6ee'
+          }}
+        >
           <img
             src={courtSrc}
-            alt={figureTag || ''}
+            alt={figureTag ? `${figureTag} de ${suitInfo.label}` : ''}
             className="court-art-img"
             draggable={false}
+            decoding="async"
           />
-          <span className="court-suit-medallion">
-            <SuitIcon suit={card.suit} size={compact ? 14 : 18} />
+          <span className="court-suit-medallion" style={{ borderColor: suitInfo.color }}>
+            <SuitIcon suit={card.suit} size={mini ? 12 : compact ? 14 : 18} />
           </span>
         </div>
-      ) : !compact && pips ? (
+      ) : !isSmallCard && pips ? (
         <div className="pips-area" aria-hidden="true">
           {pips.map((pip, idx) => (
             <span
@@ -303,8 +319,8 @@ export const PlayingCard = ({
         </div>
       ) : (
         <div className="card-suit">
-          {card.value === 1 && !compact && <span className="ace-halo" style={{ borderColor: suitInfo.color }} />}
-          <SuitIcon suit={card.suit} size={compact ? 24 : 46} />
+          {card.value === 1 && !isSmallCard && <span className="ace-halo" style={{ borderColor: suitInfo.color }} />}
+          <SuitIcon suit={card.suit} size={mini ? 20 : compact ? 24 : 46} />
         </div>
       )}
 
@@ -312,7 +328,7 @@ export const PlayingCard = ({
       <div className="card-corner bottom-right" style={{ color: suitInfo.color }}>
         <span className="card-value">{card.value}</span>
         <span className="card-mini-suit">
-          <SuitIcon suit={card.suit} size={compact ? 9 : 12} />
+          <SuitIcon suit={card.suit} size={mini ? 8 : compact ? 9 : 12} />
         </span>
       </div>
     </motion.div>

@@ -1922,7 +1922,7 @@ function App() {
                 </motion.div>
               )}
 
-              <div className="hand-container">
+              <div className="hand-container conquian-hand">
                 <AnimatePresence>
                   {sortedHand.map((card, i) => {
                     const isSelectedForExchange =
@@ -1944,7 +1944,6 @@ function App() {
                           !isSelectedForExchange
                         }
                         style={{
-                          marginLeft: i === 0 ? '0px' : '-26px',
                           zIndex: isSelected ? 50 + i : i + 1
                         }}
                         onDragStart={(e) => {

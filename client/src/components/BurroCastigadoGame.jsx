@@ -743,7 +743,7 @@ export const BurroCastigadoGame = ({
 
         {/* CENTER DECK & POZO */}
         <main className="table-middle" style={{ justifyContent: 'center' }}>
-          <div className="deck-discard-panel glass" style={{ minWidth: '300px' }}>
+          <div className="deck-discard-panel glass" style={{ width: '100%', maxWidth: '380px' }}>
             <div className="pile-column">
               <div className="pile-slot" onClick={handleDrawCard} style={{ cursor: 'pointer' }}>
                 {deck.length > 0 ? (
@@ -796,7 +796,7 @@ export const BurroCastigadoGame = ({
                   card={card}
                   highlighted={playable}
                   dealIndex={i}
-                  style={{ marginLeft: i === 0 ? 0 : '-18px', opacity: playable ? 1 : 0.65 }}
+                  style={{ marginLeft: i === 0 ? undefined : '-18px', opacity: playable ? 1 : 0.65 }}
                   onClick={() => handlePlayCard(card)}
                 />
               );

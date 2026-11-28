@@ -1,17 +1,6 @@
 import { motion } from 'framer-motion';
 import { ENGLISH_SUIT_META, getRankLabel } from '../utils/englishDeckGames';
-
-const COURT_EMBLEM = {
-  11: '⚔', // Jack
-  12: '♛', // Queen
-  13: '♔'  // King
-};
-
-const COURT_TAG = {
-  11: 'SOTA',
-  12: 'REINA',
-  13: 'REY'
-};
+import { EnglishCourtArt } from './EnglishCourtArt';
 
 const ENGLISH_PIP_LAYOUTS = {
   2: [{ x: 50, y: 20 }, { x: 50, y: 80, flip: true }],
@@ -121,7 +110,7 @@ export const EnglishCard = ({
       whileTap={!disabled && onClick ? { scale: 0.96 } : undefined}
       exit={{ opacity: 0, scale: 0.8, y: -12 }}
       transition={{ type: 'spring', stiffness: 340, damping: 24, delay }}
-      className={`playing-card english-card ${sizeClass} ${selected ? 'card-selected' : ''} ${highlighted ? 'card-highlighted' : ''}`}
+      className={`playing-card english-card english-suit-${card.suit} ${isCourt ? 'is-court' : ''} ${sizeClass} ${selected ? 'card-selected' : ''} ${highlighted ? 'card-highlighted' : ''}`}
       onClick={!disabled ? onClick : undefined}
       onDoubleClick={!disabled ? onDoubleClick : undefined}
       style={{
@@ -138,14 +127,18 @@ export const EnglishCard = ({
       </div>
 
       {isCourt ? (
-        <div className="english-center" style={{ color: meta.color }}>
-          <div className="english-court-badge" style={{ borderColor: meta.color }}>
-            <span className="english-court-icon">{COURT_EMBLEM[card.rank]}</span>
-            <span className="english-court-suit">{meta.symbol}</span>
-            {!compact && !mini && (
-              <span className="english-court-tag">{COURT_TAG[card.rank]}</span>
-            )}
-          </div>
+        <div
+          className="english-court-art-wrap"
+          style={{ borderColor: meta.color }}
+        >
+          <EnglishCourtArt rank={card.rank} suit={card.suit} />
+          <span
+            className="english-court-medallion"
+            style={{ color: meta.color, borderColor: meta.color }}
+            aria-hidden="true"
+          >
+            {meta.symbol}
+          </span>
         </div>
       ) : pips ? (
         <div className="english-pips-area" style={{ color: meta.color }} aria-hidden="true">
