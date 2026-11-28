@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft,
   BookOpen,
+  Check,
   Moon,
   Palette,
   RefreshCw,
@@ -10,21 +11,29 @@ import {
   Sparkles,
   Sun,
   Trophy,
+  Users,
   Volume2,
   VolumeX,
   X
 } from 'lucide-react';
 import { playSfx } from '../audio';
 import { EnglishCard } from './EnglishCard';
+import { TableSeatsSetup } from './TableSeatsSetup';
 import {
   ENGLISH_SUITS,
   ENGLISH_SUIT_META,
+  buildNextSeat,
   canMoveToFoundation,
   canMoveToTableau,
+  cloneKlondikeBoard,
   dealKlondike
 } from '../utils/englishDeckGames';
 
+const countFoundations = (foundations) =>
+  ENGLISH_SUITS.reduce((sum, s) => sum + (foundations?.[s]?.length || 0), 0);
+
 export const SolitaireGame = ({
+  playerName = 'Jugador 1',
   theme,
   onToggleTheme,
   muted,
@@ -39,37 +48,147 @@ export const SolitaireGame = ({
   equippedTable = 'emerald',
   addToast
 }) => {
-  const [board, setBoard] = useState(() => dealKlondike());
-  const [selected, setSelected] = useState(null); // { source: 'waste' | 'col', colIdx?, cardIdx? }
+  const [screen, setScreen] = useState('setup');
+  const [setupSeats, setSetupSeats] = useState(() => [
+    { id: 'p1', name: playerName || 'Jugador 1', isBot: false }
+  ]);
+  const [seats, setSeats] = useState([]);
+  const [masterDeal, setMasterDeal] = useState(() => dealKlondike());
+  const [board, setBoard] = useState(() => cloneKlondikeBoard(masterDeal));
+  const [selected, setSelected] = useState(null);
   const [moves, setMoves] = useState(0);
   const [seconds, setSeconds] = useState(0);
+  const [activeHumanIdx, setActiveHumanIdx] = useState(0);
+  const [humanResults, setHumanResults] = useState([]);
+  const [botProgress, setBotProgress] = useState([]);
   const [won, setWon] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
 
+  const botRaceAlertedRef = useRef(false);
+
   useEffect(() => {
-    if (won) return undefined;
+    setSetupSeats((prev) =>
+      prev.map((s, idx) => (idx === 0 ? { ...s, name: playerName || 'Jugador 1' } : s))
+    );
+  }, [playerName]);
+
+  useEffect(() => {
+    if (screen !== 'table' || won) return undefined;
     const t = setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => clearInterval(t);
-  }, [won]);
+  }, [screen, won]);
 
-  const checkVictory = (nextFoundations) => {
-    const total = ENGLISH_SUITS.reduce((sum, s) => sum + nextFoundations[s].length, 0);
-    if (total === 52 && !won) {
-      setWon(true);
-      onChangeCoins((prev) => prev + 150);
-      onRecordGameResult({ won: true, draw: false, xpGain: 80 });
-      playSfx('win');
-      addToast?.('🎉 ¡Solitario completado! +150 🪙 y +80 XP.', 'success');
-    }
-  };
+  // Bot Race simulation when AI bots are in the table
+  useEffect(() => {
+    if (screen !== 'table' || won || botProgress.length === 0) return undefined;
+    const t = setInterval(() => {
+      setBotProgress((prev) =>
+        prev.map((bot) => {
+          if (bot.progress >= 52) return bot;
+          const step = Math.random() < 0.72 ? 1 : 0;
+          const nextProg = Math.min(52, bot.progress + step);
+          if (nextProg === 52 && !botRaceAlertedRef.current) {
+            botRaceAlertedRef.current = true;
+            addToast?.(`🤖 ${bot.name} completó las 52 bases primero.`, 'warning');
+          }
+          return { ...bot, progress: nextProg };
+        })
+      );
+    }, 1550);
+    return () => clearInterval(t);
+  }, [screen, won, botProgress.length, addToast]);
 
-  const resetGame = () => {
-    setBoard(dealKlondike());
+  const humanSeats = seats.filter((s) => !s.isBot);
+  const botSeats = seats.filter((s) => s.isBot);
+
+  const startTableMatch = (roster) => {
+    const freshMaster = dealKlondike();
+    const bots = roster.filter((s) => s.isBot).map((b) => ({
+      id: b.id,
+      name: b.name,
+      progress: 0
+    }));
+    botRaceAlertedRef.current = false;
+    setSeats(roster);
+    setMasterDeal(freshMaster);
+    setBoard(cloneKlondikeBoard(freshMaster));
     setSelected(null);
     setMoves(0);
     setSeconds(0);
+    setActiveHumanIdx(0);
+    setHumanResults([]);
+    setBotProgress(bots);
     setWon(false);
+    setScreen('table');
     playSfx('deal');
+  };
+
+  const resetGame = () => {
+    startTableMatch(seats.length > 0 ? seats : setupSeats);
+  };
+
+  const finalizeDuel = (allHumanResults) => {
+    setWon(true);
+    const sorted = [...allHumanResults].sort((a, b) => {
+      if (b.foundationCount !== a.foundationCount) return b.foundationCount - a.foundationCount;
+      if (a.moves !== b.moves) return a.moves - b.moves;
+      return a.seconds - b.seconds;
+    });
+    const p0Result = allHumanResults[0];
+    const p0Completed = p0Result?.foundationCount === 52;
+    const isDuelWin = sorted[0]?.id === p0Result?.id && (allHumanResults.length > 1 || botProgress.length > 0);
+    const botBeatUs = botProgress.some((b) => b.progress >= 52) && !p0Completed;
+
+    const prize = (p0Completed ? 150 : 0) + (isDuelWin && !botBeatUs && p0Completed ? 50 : 0);
+    if (prize > 0) {
+      onChangeCoins((prev) => prev + prize);
+      playSfx('win');
+      addToast?.(`🎉 ¡Solitario completado! +${prize} 🪙.`, 'success');
+    } else if (isDuelWin && allHumanResults.length > 1) {
+      onChangeCoins((prev) => prev + 40);
+      playSfx('win');
+    }
+    onRecordGameResult({
+      won: p0Completed || isDuelWin,
+      draw: false,
+      xpGain: p0Completed ? 80 : 18
+    });
+  };
+
+  const finishCurrentHumanTurn = (currFoundations, currMoves, currSecs) => {
+    const currHuman = humanSeats[activeHumanIdx] || { id: 'p1', name: playerName || 'Jugador 1' };
+    const count = countFoundations(currFoundations);
+    const entry = {
+      id: currHuman.id,
+      name: currHuman.name,
+      foundationCount: count,
+      moves: currMoves,
+      seconds: currSecs,
+      completed: count === 52
+    };
+    const nextResults = [...humanResults, entry];
+    setHumanResults(nextResults);
+
+    if (activeHumanIdx + 1 < humanSeats.length) {
+      const nextIdx = activeHumanIdx + 1;
+      setActiveHumanIdx(nextIdx);
+      setBoard(cloneKlondikeBoard(masterDeal));
+      setSelected(null);
+      setMoves(0);
+      setSeconds(0);
+      playSfx('deal');
+      addToast?.(`Turno de ${humanSeats[nextIdx].name} — ¡misma baraja inicial!`, 'info');
+      return;
+    }
+
+    finalizeDuel(nextResults);
+  };
+
+  const checkVictory = (nextFoundations, nextMoves) => {
+    const total = countFoundations(nextFoundations);
+    if (total === 52 && !won) {
+      finishCurrentHumanTurn(nextFoundations, nextMoves, seconds);
+    }
   };
 
   const handleDrawStock = () => {
@@ -149,10 +268,11 @@ export const SolitaireGame = ({
       });
     }
 
+    const nextMoves = moves + 1;
     setSelected(null);
-    setMoves((m) => m + 1);
+    setMoves(nextMoves);
     playSfx('meld');
-    checkVictory(nextFoundations);
+    checkVictory(nextFoundations, nextMoves);
   };
 
   const tryAutoMoveSingleCard = (source, colIdx = null) => {
@@ -181,10 +301,11 @@ export const SolitaireGame = ({
         );
         setBoard({ ...board, columns: nextCols, foundations: nextFoundations });
       }
+      const nextMoves = moves + 1;
       setSelected(null);
-      setMoves((m) => m + 1);
+      setMoves(nextMoves);
       playSfx('meld');
-      checkVictory(nextFoundations);
+      checkVictory(nextFoundations, nextMoves);
     }
   };
 
@@ -192,7 +313,7 @@ export const SolitaireGame = ({
     if (won) return;
     let changed = true;
     let movedAny = false;
-    let nextBoard = {
+    const nextBoard = {
       ...board,
       columns: board.columns.map(c => [...c]),
       waste: [...board.waste],
@@ -232,11 +353,12 @@ export const SolitaireGame = ({
     }
 
     if (movedAny) {
+      const nextMoves = moves + 1;
       setBoard(nextBoard);
       setSelected(null);
-      setMoves((m) => m + 1);
+      setMoves(nextMoves);
       playSfx('meld');
-      checkVictory(nextBoard.foundations);
+      checkVictory(nextBoard.foundations, nextMoves);
     } else {
       playSfx('select');
       addToast?.('No hay cartas listas para subir a las bases.', 'info');
@@ -247,7 +369,6 @@ export const SolitaireGame = ({
     if (won) return;
     const targetCol = board.columns[targetColIdx];
 
-    // If nothing selected, select clicked faceUp card
     if (!selected) {
       if (clickedCardIdx !== null && targetCol[clickedCardIdx]?.faceUp) {
         playSfx('select');
@@ -256,7 +377,6 @@ export const SolitaireGame = ({
       return;
     }
 
-    // Clicking the same card deselects
     if (selected.source === 'col' && selected.colIdx === targetColIdx) {
       setSelected(null);
       return;
@@ -290,7 +410,6 @@ export const SolitaireGame = ({
       return;
     }
 
-    // Otherwise switch selection if clicked card is faceUp
     if (clickedCardIdx !== null && targetCol[clickedCardIdx]?.faceUp) {
       playSfx('select');
       setSelected({ source: 'col', colIdx: targetColIdx, cardIdx: clickedCardIdx });
@@ -300,8 +419,69 @@ export const SolitaireGame = ({
     }
   };
 
+  if (screen === 'setup') {
+    const p1 = { id: 'p1', name: playerName || 'Jugador 1', isBot: false };
+    const presets = [
+      { id: 'solo', label: 'Solo Clásico (1P)', active: setupSeats.length === 1, buildSeats: () => [p1] },
+      {
+        id: 'duel2p',
+        label: 'Duelo 2 Jugadores (Misma Baraja)',
+        active: setupSeats.length === 2 && !setupSeats[1]?.isBot,
+        buildSeats: () => [p1, { id: 'p2', name: 'Jugador 2', isBot: false }]
+      },
+      {
+        id: 'race1bot',
+        label: 'Carrera vs 1 Bot',
+        active: setupSeats.length === 2 && setupSeats[1]?.isBot,
+        buildSeats: () => [p1, buildNextSeat([p1], { isBot: true })]
+      },
+      {
+        id: 'race3bots',
+        label: 'Carrera vs 3 Bots',
+        active: setupSeats.length === 4,
+        buildSeats: () => {
+          const list = [p1];
+          for (let i = 0; i < 3; i++) list.push(buildNextSeat(list, { isBot: true }));
+          return list;
+        }
+      }
+    ];
+
+    return (
+      <TableSeatsSetup
+        title="🂡 Solitario Klondike"
+        subtitle="Juega solo (+150 🪙), reta a amigos en Duelo con exactamente la misma baraja o corre contra Bots"
+        badgeText="1–4 Jugadores · Duelo"
+        maxSeats={4}
+        seats={setupSeats}
+        onChangeSeats={setSetupSeats}
+        presets={presets}
+        onStart={startTableMatch}
+        startLabel={`Empezar Solitario (${setupSeats.length} ${setupSeats.length === 1 ? 'jugador' : 'jugadores'})`}
+        theme={theme}
+        equippedTable={equippedTable}
+        coins={coins}
+        muted={muted}
+        onToggleMute={onToggleMute}
+        onToggleTheme={onToggleTheme}
+        onOpenShop={onOpenShop}
+        onOpenGuide={() => (onOpenGuide ? onOpenGuide('solitaire') : setRulesOpen(true))}
+        onBackToHub={onBackToHub}
+      />
+    );
+  }
+
   const mins = String(Math.floor(seconds / 60)).padStart(2, '0');
   const secs = String(seconds % 60).padStart(2, '0');
+  const myFoundCount = countFoundations(board.foundations);
+  const currentHumanSeat = humanSeats[activeHumanIdx];
+  const duelRanking = [...humanResults].sort((a, b) => (
+    b.foundationCount !== a.foundationCount
+      ? b.foundationCount - a.foundationCount
+      : a.moves !== b.moves
+        ? a.moves - b.moves
+        : a.seconds - b.seconds
+  ));
 
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
@@ -312,11 +492,29 @@ export const SolitaireGame = ({
               <ArrowLeft size={16} /> <span className="hide-xs">Juegos</span>
             </button>
             <strong style={{ color: 'var(--gold)' }}>🂡 Solitario Klondike</strong>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ padding: '6px 10px', fontSize: '0.82rem' }}
+              onClick={() => setScreen('setup')}
+            >
+              <Users size={15} /> Jugadores ({seats.length})
+            </button>
             <div className="stat-pill coins-pill"><span>🪙</span><strong>{coins}</strong></div>
-            <span className="count-chip">⏱ {mins}:{secs} · {moves} mov.</span>
+            <span className="count-chip">⏱ {mins}:{secs} · {moves} mov. · {myFoundCount}/52</span>
           </div>
 
           <div className="top-bar-right">
+            {humanSeats.length > 1 && !won && (
+              <button
+                type="button"
+                className="btn btn-amber"
+                style={{ padding: '7px 12px', fontSize: '0.84rem' }}
+                onClick={() => finishCurrentHumanTurn(board.foundations, moves, seconds)}
+              >
+                <Check size={15} /> {activeHumanIdx + 1 < humanSeats.length ? 'Terminar y Pasar Turno' : 'Finalizar Duelo'}
+              </button>
+            )}
             <button className="btn btn-emerald" style={{ padding: '7px 12px', fontSize: '0.84rem' }} onClick={handleAutoBaseAll}>
               <Sparkles size={15} /> Auto-Base
             </button>
@@ -344,11 +542,11 @@ export const SolitaireGame = ({
                 <div className="rules-grid">
                   <div className="rule-card">
                     <h4>1. Armar las Columnas</h4>
-                    <p>Ordena en orden descendente alternando color (rojo sobre negro, ej. <strong>7♥ sobre 8♠</strong>). Solo el <strong>Rey (K)</strong> va en columnas vacías.</p>
+                    <p>Ordena en orden descendente alternando color. Solo el <strong>Rey (K)</strong> va en columnas vacías.</p>
                   </div>
                   <div className="rule-card">
-                    <h4>2. Subir a las 4 Bases</h4>
-                    <p>Lleva las cartas por palo desde el <strong>As (A) hasta el Rey (K)</strong>. Puedes hacer doble clic en cualquier carta libre o pulsar <strong>Auto-Base</strong>. ¡Premio: <strong>+150 🪙</strong>!</p>
+                    <h4>2. Bases, Carrera y Duelo</h4>
+                    <p>Sube cartas del As al Rey. En Duelo Local todos juegan el <strong>mismo reparto exacto</strong>.</p>
                   </div>
                 </div>
                 <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end' }}>
@@ -364,13 +562,28 @@ export const SolitaireGame = ({
             <motion.div className="modal-backdrop gameover-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
               <motion.div className="modal-card glass gameover-card" initial={{ scale: 0.9 }} animate={{ scale: 1 }}>
                 <div className="gameover-badge"><Trophy size={42} color="#fbbf24" /></div>
-                <h1 style={{ fontSize: '2.3rem', color: '#10b981' }}>¡SOLITARIO COMPLETADO!</h1>
-                <p style={{ color: 'var(--text-muted)', marginBottom: '16px' }}>
-                  Tiempo: <strong>{mins}:{secs}</strong> · Movimientos: <strong>{moves}</strong>
-                </p>
+                <h1 style={{ fontSize: '2rem', color: '#10b981' }}>
+                  {duelRanking.length > 1 ? `¡GANADOR: ${duelRanking[0]?.name}!` : '¡SOLITARIO COMPLETADO!'}
+                </h1>
+
+                {duelRanking.length > 1 ? (
+                  <div className="standings-list" style={{ margin: '12px 0' }}>
+                    {duelRanking.map((r, pos) => (
+                      <div key={r.id} className="standing-row">
+                        <span>#{pos + 1} {r.name}</span>
+                        <span>{r.foundationCount}/52 · {r.moves} mov. · {r.seconds}s</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p style={{ color: 'var(--text-muted)', marginBottom: '16px' }}>
+                    Tiempo: <strong>{mins}:{secs}</strong> · Movimientos: <strong>{moves}</strong>
+                  </p>
+                )}
+
                 <div className="gameover-rewards">
-                  <div className="reward-box"><span className="reward-label">Premio</span><strong style={{ color: '#fbbf24' }}>🪙 +150</strong></div>
-                  <div className="reward-box"><span className="reward-label">Experiencia</span><strong style={{ color: '#60a5fa' }}>✨ +80 XP</strong></div>
+                  <div className="reward-box"><span className="reward-label">Bases</span><strong style={{ color: '#fbbf24' }}>{myFoundCount}/52</strong></div>
+                  <div className="reward-box"><span className="reward-label">Experiencia</span><strong style={{ color: '#60a5fa' }}>✨ +{myFoundCount === 52 ? 80 : 18} XP</strong></div>
                 </div>
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '20px' }}>
                   <button className="btn btn-gold" onClick={resetGame}>Jugar Otro</button>
@@ -381,8 +594,23 @@ export const SolitaireGame = ({
           )}
         </AnimatePresence>
 
+        {(humanSeats.length > 1 || botSeats.length > 0) && (
+          <div className="solitaire-race-bar glass">
+            {humanSeats.length > 1 && currentHumanSeat && (
+              <span className="count-chip selected-chip">
+                🙋 Turno: <strong>{currentHumanSeat.name}</strong> ({activeHumanIdx + 1}/{humanSeats.length})
+              </span>
+            )}
+            <span className="count-chip score-chip">🙋 {currentHumanSeat?.name || playerName}: {myFoundCount}/52</span>
+            {botProgress.map((b) => (
+              <span key={b.id} className="count-chip">
+                🤖 {b.name}: <strong>{b.progress}/52</strong>
+              </span>
+            ))}
+          </div>
+        )}
+
         <div className="solitaire-board">
-          {/* TOP ROW: STOCK / WASTE + 4 FOUNDATIONS */}
           <div className="solitaire-top-row">
             <div className="solitaire-stock-waste">
               <div className="solitaire-slot" onClick={handleDrawStock} title="Robar carta del mazo">
@@ -440,7 +668,6 @@ export const SolitaireGame = ({
             </div>
           </div>
 
-          {/* 7 TABLEAU COLUMNS */}
           <div className="solitaire-columns">
             {board.columns.map((col, colIdx) => (
               <div

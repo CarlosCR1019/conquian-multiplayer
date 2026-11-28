@@ -26,6 +26,7 @@ import { playSfx, isMuted as getInitialMuted, toggleMute as toggleAudioMute } fr
 import { PlayingCard } from './components/PlayingCard';
 import { GameHub } from './components/GameHub';
 import { Lobby } from './components/Lobby';
+import { OnlineWaitingRoom } from './components/OnlineRoomsPanel';
 import { EscobaGame } from './components/EscobaGame';
 import { BriscaGame } from './components/BriscaGame';
 import { SieteYMedioGame } from './components/SieteYMedioGame';
@@ -147,6 +148,8 @@ function App() {
   const prevTurnRef = useRef(null);
   const prevActionIdRef = useRef(null);
   const roomRef = useRef(null);
+  const activeGameRef = useRef(activeGame);
+  const bootIdRef = useRef(null);
 
   useEffect(() => {
     xpRef.current = xp;
@@ -155,6 +158,10 @@ function App() {
   useEffect(() => {
     roomRef.current = room;
   }, [room]);
+
+  useEffect(() => {
+    activeGameRef.current = activeGame;
+  }, [activeGame]);
 
   useEffect(() => {
     localStorage.setItem('conquian_theme', theme);
@@ -259,6 +266,28 @@ function App() {
     const onConnect = () => {
       setMyId(socket.id);
       attemptAutoRejoin();
+    };
+
+    const onServerInfo = ({ bootId }) => {
+      if (!bootId) return;
+      if (bootIdRef.current && bootIdRef.current !== bootId) {
+        if (!roomRef.current && activeGameRef.current === 'hub') {
+          window.location.reload();
+          return;
+        }
+        addToast('Hay una nueva actualización disponible. Recarga la página al terminar tu partida.', 'info');
+      }
+      bootIdRef.current = bootId;
+    };
+
+    const onRoomExpired = ({ message }) => {
+      localStorage.removeItem('conquian_active_room');
+      setRoom(null);
+      setSelectedHandIds([]);
+      setSelectedTableIds([]);
+      setSelectedDiscard(false);
+      playSfx('error');
+      addToast(message || 'La sala caducó o el servidor se actualizó. Inicia una nueva partida.', 'warning');
     };
 
     const onActionError = ({ message }) => {
@@ -375,12 +404,16 @@ function App() {
       attemptAutoRejoin();
     }
     socket.on('connect', onConnect);
+    socket.on('serverInfo', onServerInfo);
+    socket.on('roomExpired', onRoomExpired);
     socket.on('roomUpdated', onRoomUpdated);
     socket.on('actionError', onActionError);
     socket.on('reaction', onReaction);
 
     return () => {
       socket.off('connect', onConnect);
+      socket.off('serverInfo', onServerInfo);
+      socket.off('roomExpired', onRoomExpired);
       socket.off('roomUpdated', onRoomUpdated);
       socket.off('actionError', onActionError);
       socket.off('reaction', onReaction);
@@ -1085,6 +1118,7 @@ function App() {
         />
       ) : (activeGame === 'videopoker' && !room) ? (
         <VideoPokerGame
+          playerName={playerName}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           muted={muted}
@@ -1101,6 +1135,7 @@ function App() {
         />
       ) : (activeGame === 'solitaire' && !room) ? (
         <SolitaireGame
+          playerName={playerName}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           muted={muted}
@@ -1117,6 +1152,7 @@ function App() {
         />
       ) : (activeGame === 'hilo' && !room) ? (
         <HiLoGame
+          playerName={playerName}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           muted={muted}
@@ -1210,6 +1246,21 @@ function App() {
           onBackToHub={() => setActiveGame('hub')}
           equippedTable={equippedTable}
         />
+      ) : (!room.isBotMatch && room.phase === 'lobby') ? (
+        <div className="app-container" data-theme={theme} data-table={equippedTable}>
+          <OnlineWaitingRoom
+            room={room}
+            myId={effectiveMyId}
+            onCopyCode={copyRoomCode}
+            copiedCode={copiedCode}
+            onAddBot={() => socket.emit('addBotToRoom', { roomId: room.id, difficulty }, (res) => {
+              if (!res?.success && res?.error) addToast(res.error, 'warning');
+            })}
+            onStartMatch={dealCards}
+            onLeaveRoom={leaveRoom}
+            title="👑 Sala Online de Conquián"
+          />
+        </div>
       ) : (
         <div className="app-container" data-theme={theme} data-table={equippedTable}>
           <div className="game-table">

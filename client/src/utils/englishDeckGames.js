@@ -49,11 +49,35 @@ export const sumSieteYMedio = (hand) =>
 
 const fmtScore = (val) => (Number.isInteger(val) ? String(val) : val.toFixed(1));
 
+export const createSpanishShoe = (numDecks = 2) => {
+  const decks = Math.max(1, Number(numDecks) || 2);
+  const suits = ['oros', 'copas', 'espadas', 'bastos'];
+  const values = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12];
+  const shoe = [];
+  for (let d = 0; d < decks; d++) {
+    for (const suit of suits) {
+      for (const value of values) {
+        shoe.push({ id: `s${d}-${suit}-${value}`, suit, value });
+      }
+    }
+  }
+  for (let i = shoe.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shoe[i], shoe[j]] = [shoe[j], shoe[i]];
+  }
+  return shoe;
+};
+
 export const shouldSieteDealerDraw = (playerScore, dealerScore) => {
   if (playerScore > 7.5 || dealerScore >= 7.5) return false;
   if (dealerScore < playerScore) return true;
   if (dealerScore === playerScore && dealerScore < 6) return true;
   return false;
+};
+
+export const chooseSieteBotAction = (hand) => {
+  const score = sumSieteYMedio(hand);
+  return score < 5.5 ? 'hit' : 'stand';
 };
 
 export const calculateSieteYMedioOutcome = (playerHand, dealerHand, bet) => {
@@ -133,6 +157,35 @@ export const calculateSieteYMedioOutcome = (playerHand, dealerHand, bet) => {
 /* ===========================
    BLACKJACK 21
    =========================== */
+export const getBlackjackCardValue = (card) => {
+  if (!card) return 0;
+  if (card.rank === 14) return 11;
+  if (card.rank >= 10) return 10;
+  return card.rank;
+};
+
+export const createBlackjackShoe = (numDecks = 4) => {
+  const decks = Math.max(1, Number(numDecks) || 4);
+  const shoe = [];
+  for (let d = 0; d < decks; d++) {
+    for (const suit of ENGLISH_SUITS) {
+      for (const rank of ENGLISH_RANKS) {
+        shoe.push({ id: `d${d}-${suit}-${rank}`, suit, rank });
+      }
+    }
+  }
+  for (let i = shoe.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shoe[i], shoe[j]] = [shoe[j], shoe[i]];
+  }
+  return shoe;
+};
+
+export const canSplitBlackjackHand = (cards, totalHandsCount = 1) => {
+  if (!Array.isArray(cards) || cards.length !== 2 || totalHandsCount >= 4) return false;
+  return getBlackjackCardValue(cards[0]) === getBlackjackCardValue(cards[1]);
+};
+
 export const evaluateBlackjackHand = (cards) => {
   let total = 0;
   let aces = 0;
@@ -156,9 +209,37 @@ export const evaluateBlackjackHand = (cards) => {
   return { total, soft, isBlackjack, isBust };
 };
 
-export const calculateBlackjackOutcome = (playerCards, dealerCards, bet) => {
+export const chooseBlackjackBotAction = (handCards, dealerUpCard, { canDouble = false, canSplit = false } = {}) => {
+  const ev = evaluateBlackjackHand(handCards);
+  if (ev.isBust || ev.total >= 21) return 'stand';
+  const dealerVal = getBlackjackCardValue(dealerUpCard) || 10;
+
+  if (canSplit && canSplitBlackjackHand(handCards)) {
+    const pairVal = getBlackjackCardValue(handCards[0]);
+    if (pairVal === 11 || pairVal === 8) return 'split';
+    if ((pairVal === 2 || pairVal === 3 || pairVal === 6 || pairVal === 7 || pairVal === 9) && dealerVal <= 7) {
+      return 'split';
+    }
+  }
+
+  if (canDouble && (handCards || []).length === 2) {
+    if (ev.total === 11 || (ev.total === 10 && dealerVal <= 9) || (ev.total === 9 && dealerVal >= 3 && dealerVal <= 6)) {
+      return 'double';
+    }
+  }
+
+  if (ev.total <= 11) return 'hit';
+  if (ev.total >= 17) return 'stand';
+  if (ev.total >= 13 && dealerVal <= 6) return 'stand';
+  if (ev.total === 12 && dealerVal >= 4 && dealerVal <= 6) return 'stand';
+  return 'hit';
+};
+
+export const calculateBlackjackOutcome = (playerCards, dealerCards, bet, { isSplitHand = false } = {}) => {
   const p = evaluateBlackjackHand(playerCards);
   const d = evaluateBlackjackHand(dealerCards);
+  const pNaturalBJ = p.isBlackjack && !isSplitHand;
+  const dNaturalBJ = d.isBlackjack;
 
   if (p.isBust) {
     return {
@@ -173,7 +254,7 @@ export const calculateBlackjackOutcome = (playerCards, dealerCards, bet) => {
     };
   }
 
-  if (p.isBlackjack && !d.isBlackjack) {
+  if (pNaturalBJ && !dNaturalBJ) {
     const payout = Math.round(bet * 2.5);
     return {
       won: true,
@@ -187,7 +268,7 @@ export const calculateBlackjackOutcome = (playerCards, dealerCards, bet) => {
     };
   }
 
-  if (d.isBlackjack && !p.isBlackjack) {
+  if (dNaturalBJ && !pNaturalBJ) {
     return {
       won: false,
       draw: false,
@@ -420,6 +501,33 @@ export const evaluateJacksOrBetter = (fiveCards) => {
   return { key: 'none', rankName: res.category === 1 ? 'Par Bajo (Sin premio)' : 'Carta Alta (Sin premio)', multiplier: 0 };
 };
 
+export const chooseVideoPokerHolds = (fiveCards) => {
+  if (!Array.isArray(fiveCards) || fiveCards.length !== 5) return [];
+  const res = evaluatePoker5(fiveCards);
+  if (res.category >= 4 && res.category <= 9) {
+    return [0, 1, 2, 3, 4];
+  }
+
+  const rankCounts = {};
+  const suitCounts = {};
+  fiveCards.forEach((c) => {
+    rankCounts[c.rank] = (rankCounts[c.rank] || 0) + 1;
+    suitCounts[c.suit] = (suitCounts[c.suit] || 0) + 1;
+  });
+
+  const hasPairOrTrips = Object.values(rankCounts).some((cnt) => cnt >= 2);
+  if (hasPairOrTrips) {
+    return fiveCards.reduce((acc, c, idx) => (rankCounts[c.rank] >= 2 ? [...acc, idx] : acc), []);
+  }
+
+  const fourFlushSuit = Object.keys(suitCounts).find((suit) => suitCounts[suit] === 4);
+  if (fourFlushSuit) {
+    return fiveCards.reduce((acc, c, idx) => (c.suit === fourFlushSuit ? [...acc, idx] : acc), []);
+  }
+
+  return fiveCards.reduce((acc, c, idx) => (c.rank >= 11 ? [...acc, idx] : acc), []);
+};
+
 export const decideHoldemAIMove = ({ aiCards, community, pot, toCall, aiStack, difficulty = 'medium' }) => {
   if (aiStack <= 0) return { action: 'check' };
 
@@ -505,6 +613,18 @@ export const dealKlondike = () => {
     }
   };
 };
+
+export const cloneKlondikeBoard = (board) => ({
+  columns: (board?.columns || []).map((col) => col.map((c) => ({ ...c }))),
+  stock: (board?.stock || []).map((c) => ({ ...c })),
+  waste: (board?.waste || []).map((c) => ({ ...c })),
+  foundations: {
+    spades: (board?.foundations?.spades || []).map((c) => ({ ...c })),
+    hearts: (board?.foundations?.hearts || []).map((c) => ({ ...c })),
+    diamonds: (board?.foundations?.diamonds || []).map((c) => ({ ...c })),
+    clubs: (board?.foundations?.clubs || []).map((c) => ({ ...c }))
+  }
+});
 
 export const canMoveToFoundation = (card, foundationPile) => {
   if (!card) return false;
@@ -707,4 +827,17 @@ export const chooseBriscaAIMoveMulti = (hand, playedEntries, trumpSuit, difficul
   }
 
   return sortedDiscard[0];
+};
+
+export const TABLE_BOT_ROSTER = ['Bot Sofía', 'Bot Mateo', 'Bot Luna', 'Bot Diego', 'Bot Valeria'];
+
+export const buildNextSeat = (existingSeats = [], { isBot = false } = {}) => {
+  const botCount = existingSeats.filter((s) => s.isBot).length;
+  const humanCount = existingSeats.filter((s) => !s.isBot).length;
+  const uid = `${isBot ? 'bot' : 'human'}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+  if (isBot) {
+    const name = TABLE_BOT_ROSTER[botCount] || `Bot #${botCount + 1}`;
+    return { id: uid, name, isBot: true };
+  }
+  return { id: uid, name: `Jugador ${humanCount + 1}`, isBot: false };
 };

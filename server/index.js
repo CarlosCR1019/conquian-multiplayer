@@ -176,6 +176,14 @@ const emitRoomState = (roomId) => {
   }
 };
 
+const SERVER_BOOT_ID = Date.now().toString(36);
+
+const emitMissingRoom = (socket, roomId, callback) => {
+  const message = 'La sala caducó o el servidor se actualizó. Inicia una nueva partida.';
+  socket.emit('roomExpired', { roomId, message });
+  callback?.({ success: false, error: message });
+};
+
 const broadcastRoomsList = () => {
   io.emit('roomsListUpdated', { rooms: listOpenRooms(rooms) });
 };
@@ -551,6 +559,8 @@ const runEscobaAITurn = (roomId) => {
 };
 
 io.on('connection', (socket) => {
+  socket.emit('serverInfo', { bootId: SERVER_BOOT_ID });
+
   registerMultiGameHandlers({
     io,
     socket,
@@ -850,7 +860,7 @@ io.on('connection', (socket) => {
 
   socket.on('dealCards', ({ roomId }) => {
     const room = rooms[roomId];
-    if (!room) return;
+    if (!room) return emitMissingRoom(socket, roomId);
     if (Object.keys(room.players).length < 2) return;
 
     room.deck = generateDeck();
@@ -896,7 +906,8 @@ io.on('connection', (socket) => {
 
   socket.on('selectExchangeCard', ({ roomId, cardId }) => {
     const room = rooms[roomId];
-    if (!room || room.phase !== 'exchange') return;
+    if (!room) return emitMissingRoom(socket, roomId);
+    if (room.phase !== 'exchange') return;
     const player = room.players[socket.id];
     if (!player || !player.hand.some(c => c.id === cardId)) return;
 
@@ -934,7 +945,8 @@ io.on('connection', (socket) => {
 
   socket.on('drawFromDeck', ({ roomId }, callback) => {
     const room = rooms[roomId];
-    if (!room || room.phase !== 'playing' || room.winner) {
+    if (!room) return emitMissingRoom(socket, roomId, callback);
+    if (room.phase !== 'playing' || room.winner) {
       return callback?.({ success: false, error: 'La partida no está activa.' });
     }
     if (room.currentTurn !== socket.id) {
@@ -969,7 +981,8 @@ io.on('connection', (socket) => {
 
   socket.on('declareConquian', ({ roomId }, callback) => {
     const room = rooms[roomId];
-    if (!room || room.phase !== 'playing' || room.winner) {
+    if (!room) return emitMissingRoom(socket, roomId, callback);
+    if (room.phase !== 'playing' || room.winner) {
       return callback?.({ success: false, error: 'La partida no está activa.' });
     }
     if (room.currentTurn !== socket.id && room.gameMode === 'classic') {
@@ -997,7 +1010,8 @@ io.on('connection', (socket) => {
 
   socket.on('submitMeld', ({ roomId, cardIds = [], tableCardIds = [], includeTopDiscard = false }, callback) => {
     const room = rooms[roomId];
-    if (!room || room.phase !== 'playing' || room.winner) {
+    if (!room) return emitMissingRoom(socket, roomId, callback);
+    if (room.phase !== 'playing' || room.winner) {
       return callback?.({ success: false, error: 'La partida no está activa.' });
     }
     if (room.currentTurn !== socket.id && room.gameMode === 'classic') {
@@ -1149,7 +1163,8 @@ io.on('connection', (socket) => {
 
   socket.on('extendMeld', ({ roomId, cardId, fromZone = 'hand', targetTableIdx }, callback) => {
     const room = rooms[roomId];
-    if (!room || room.phase !== 'playing' || room.winner) {
+    if (!room) return emitMissingRoom(socket, roomId, callback);
+    if (room.phase !== 'playing' || room.winner) {
       return callback?.({ success: false, error: 'La partida no está activa.' });
     }
     if (room.currentTurn !== socket.id && room.gameMode === 'classic') {
@@ -1220,7 +1235,8 @@ io.on('connection', (socket) => {
 
   socket.on('discardCard', ({ roomId, cardId }, callback) => {
     const room = rooms[roomId];
-    if (!room || room.phase !== 'playing' || room.winner) {
+    if (!room) return emitMissingRoom(socket, roomId, callback);
+    if (room.phase !== 'playing' || room.winner) {
       return callback?.({ success: false, error: 'La partida no está activa.' });
     }
     if (room.currentTurn !== socket.id && room.gameMode === 'classic') {
@@ -1259,7 +1275,8 @@ io.on('connection', (socket) => {
 
   socket.on('moveCard', ({ roomId, cardId, fromZone, toZone }) => {
     const room = rooms[roomId];
-    if (!room || room.phase !== 'playing' || room.winner) return;
+    if (!room) return emitMissingRoom(socket, roomId);
+    if (room.phase !== 'playing' || room.winner) return;
 
     const player = room.players[socket.id];
     if (!player) return;
@@ -1434,7 +1451,8 @@ io.on('connection', (socket) => {
 
   socket.on('passTurn', ({ roomId }, callback) => {
     const room = rooms[roomId];
-    if (!room || room.phase !== 'playing' || room.winner) return;
+    if (!room) return emitMissingRoom(socket, roomId, callback);
+    if (room.phase !== 'playing' || room.winner) return;
     if (room.currentTurn !== socket.id) {
       return callback?.({ success: false, error: 'No es tu turno.' });
     }
@@ -1474,7 +1492,8 @@ io.on('connection', (socket) => {
 
   socket.on('dealEscoba', ({ roomId }) => {
     const room = rooms[roomId];
-    if (!room || room.gameType !== 'escoba') return;
+    if (!room) return emitMissingRoom(socket, roomId);
+    if (room.gameType !== 'escoba') return;
     if (Object.keys(room.players).length < 2) return;
 
     room.deck = generateDeck();
@@ -1514,7 +1533,8 @@ io.on('connection', (socket) => {
 
   socket.on('playEscobaCard', ({ roomId, cardId, tableCardIds = [] }, callback) => {
     const room = rooms[roomId];
-    if (!room || room.gameType !== 'escoba' || room.phase !== 'playing' || room.winner) {
+    if (!room) return emitMissingRoom(socket, roomId, callback);
+    if (room.gameType !== 'escoba' || room.phase !== 'playing' || room.winner) {
       return callback?.({ success: false, error: 'La partida de Escoba no está activa.' });
     }
     if (room.currentTurn !== socket.id) {

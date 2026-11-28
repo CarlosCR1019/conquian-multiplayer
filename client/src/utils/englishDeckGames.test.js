@@ -4,13 +4,21 @@ import {
   createEnglishDeck,
   calculateSieteYMedioOutcome,
   shouldSieteDealerDraw,
+  createSpanishShoe,
+  chooseSieteBotAction,
+  getBlackjackCardValue,
+  createBlackjackShoe,
+  canSplitBlackjackHand,
+  chooseBlackjackBotAction,
   evaluateBlackjackHand,
   calculateBlackjackOutcome,
   evaluatePoker5,
   evaluateBestPokerHand,
   comparePokerHands,
   evaluateJacksOrBetter,
+  chooseVideoPokerHolds,
   dealKlondike,
+  cloneKlondikeBoard,
   canMoveToFoundation,
   canMoveToTableau,
   getBriscaPoints,
@@ -162,4 +170,68 @@ test('Multi-bot Brisca (3P/4P) and multi-way Holdem showdown work accurately', (
     e('spades', 9), e('hearts', 5), e('clubs', 10), e('diamonds', 4), e('spades', 3)
   ]);
   assert.deepEqual(sd.winnerIds, ['player']);
+});
+
+test('Blackjack Split (6-6, 10-Q, 4-hand limit), 4-deck shoe, and bot strategy', () => {
+  assert.equal(getBlackjackCardValue(e('spades', 14)), 11);
+  assert.equal(getBlackjackCardValue(e('hearts', 12)), 10);
+  assert.equal(getBlackjackCardValue(e('clubs', 6)), 6);
+
+  assert.equal(canSplitBlackjackHand([e('clubs', 6), e('spades', 6)], 1), true);
+  assert.equal(canSplitBlackjackHand([e('hearts', 10), e('diamonds', 12)], 1), true);
+  assert.equal(canSplitBlackjackHand([e('clubs', 6), e('spades', 7)], 1), false);
+  assert.equal(canSplitBlackjackHand([e('clubs', 6), e('spades', 6)], 4), false);
+
+  const shoe = createBlackjackShoe(4);
+  assert.equal(shoe.length, 208);
+  assert.equal(new Set(shoe.map((c) => c.id)).size, 208);
+
+  const split21 = calculateBlackjackOutcome(
+    [e('spades', 14), e('hearts', 10)],
+    [e('clubs', 9), e('diamonds', 9)],
+    100,
+    { isSplitHand: true }
+  );
+  assert.equal(split21.isBlackjack, false);
+  assert.equal(split21.payout, 200);
+  assert.equal(split21.netProfit, 100);
+
+  assert.equal(
+    chooseBlackjackBotAction([e('clubs', 8), e('spades', 8)], e('hearts', 10), { canSplit: true, canDouble: true }),
+    'split'
+  );
+  assert.equal(
+    chooseBlackjackBotAction([e('clubs', 6), e('hearts', 5)], e('spades', 6), { canDouble: true }),
+    'double'
+  );
+  assert.equal(
+    chooseBlackjackBotAction([e('clubs', 10), e('hearts', 8)], e('spades', 10), { canDouble: false }),
+    'stand'
+  );
+});
+
+test('Spanish shoe, Siete y Medio bot, Video Poker holds, and Klondike board clone', () => {
+  const spShoe = createSpanishShoe(2);
+  assert.equal(spShoe.length, 80);
+  assert.equal(new Set(spShoe.map((c) => c.id)).size, 80);
+
+  assert.equal(chooseSieteBotAction([s('oros', 4)]), 'hit');
+  assert.equal(chooseSieteBotAction([s('oros', 6)]), 'stand');
+
+  const holdsPair = chooseVideoPokerHolds([
+    e('spades', 11), e('hearts', 11), e('clubs', 3), e('diamonds', 7), e('spades', 9)
+  ]);
+  assert.deepEqual(holdsPair, [0, 1]);
+
+  const holdsFlushDraw = chooseVideoPokerHolds([
+    e('hearts', 2), e('hearts', 5), e('hearts', 9), e('hearts', 12), e('clubs', 4)
+  ]);
+  assert.deepEqual(holdsFlushDraw, [0, 1, 2, 3]);
+
+  const orig = dealKlondike();
+  const copy = cloneKlondikeBoard(orig);
+  copy.stock.pop();
+  copy.foundations.spades.push(e('spades', 14));
+  assert.equal(orig.stock.length, 24);
+  assert.equal(orig.foundations.spades.length, 0);
 });

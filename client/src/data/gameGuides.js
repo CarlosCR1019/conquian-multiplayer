@@ -112,13 +112,13 @@ export const GAME_GUIDES = {
     category: 'spanish',
     categoryLabel: 'Baraja Española',
     icon: '🃏',
-    players: '1 jugador vs La Banca',
-    modeBadge: 'Casino Español',
-    deck: 'Baraja Española de 40 cartas',
-    duration: '1 – 2 min por ronda',
-    summary: 'La versión tradicional hispana del Blackjack jugada con naipes españoles: acércate a 7.5 puntos sin pasarte.',
-    objective: 'Lograr una puntuación más cercana a 7.5 que la Banca, o empatar con mayor rango sin superar el límite de 7.5.',
-    setup: 'Seleccionas tu ficha de apuesta y recibes 1 carta boca arriba mientras la Banca muestra su primera carta.',
+    players: '1 a 4 jugadores / bots vs La Banca',
+    modeBadge: 'Casino Español • 1–4P',
+    deck: 'Baraja Española (40 cartas / doble zapato)',
+    duration: '1 – 3 min por ronda',
+    summary: 'La versión tradicional hispana del Blackjack jugada con naipes españoles: acércate a 7.5 puntos sin pasarte, solo o en mesa de hasta 4 jugadores.',
+    objective: 'Lograr una puntuación más cercana a 7.5 que la Banca sin superar el límite de 7.5.',
+    setup: 'Antes de entrar eliges cuántos asientos participan (locales o Bots). Luego cada jugador ajusta su ficha y recibe 1 carta boca arriba.',
     howToPlay: [
       'Del 1 al 7 suman su número exacto; todas las figuras (Sota 10, Caballo 11, Rey 12) valen 0.5 puntos.',
       'Pulsa "Pedir Carta" para sumar más puntos o "Plantarse" cuando estés satisfecho con tu total.',
@@ -180,30 +180,32 @@ export const GAME_GUIDES = {
     category: 'english',
     categoryLabel: 'Baraja Inglesa',
     icon: '♠️',
-    players: '1 jugador vs Crupier',
-    modeBadge: 'Casino Clásico',
-    deck: 'Baraja Inglesa de 52 cartas',
-    duration: '1 – 2 min por mano',
-    summary: 'El clásico de casino donde cada As puede valer 1 u 11 y un Natural con J/Q/K o 10 te paga 3:2 al instante.',
-    objective: 'Vencer la mano del crupier sumando hasta 21 puntos sin pasarte.',
-    setup: 'Eliges ficha, recibes 2 cartas visibles y el crupier muestra 1 carta visible y 1 oculta.',
+    players: '1 a 4 jugadores / bots vs Crupier',
+    modeBadge: 'Casino • Dividir (Split)',
+    deck: 'Zapato de 4 barajas inglesas (208 cartas)',
+    duration: '1 – 3 min por mano',
+    summary: 'El clásico de casino donde cada As vale 1 u 11, puedes Dividir pares en manos separadas, Doblar apuesta y cobrar 3:2 por Blackjack Natural.',
+    objective: 'Vencer la mano del crupier sumando hasta 21 puntos sin pasarte, solo o compartiendo mesa con hasta 4 jugadores.',
+    setup: 'Al entrar configuras de 1 a 4 asientos (locales o Bots). El crupier reparte 2 cartas visibles a cada asiento y 1 visible + 1 oculta para la Banca.',
     howToPlay: [
       'Las cartas del 2 al 10 valen su número; J, Q y K valen 10; el As vale 11 o se ajusta a 1 si te fueras a pasar.',
-      'Pulsa "Pedir" (Hit) para tomar otra carta o "Plantarse" (Stand) para cerrar tu turno.',
-      'Con tus primeras 2 cartas puedes pulsar "Doblar (2x)": duplicas la apuesta, recibes exactamente 1 carta más y te plantas.',
+      'Pulsa "Pedir" (Hit) para tomar otra carta o "Plantarse" (Stand) para cerrar tu mano.',
+      'Si recibes dos cartas del mismo valor (ej. 6-6, 8-8, A-A o Q-10), pulsa "✂️ Dividir" para separarlas en dos manos independientes.',
+      'Con tus primeras 2 cartas puedes pulsar "Doblar (2x)" (incluso después de dividir): duplicas la ficha y recibes 1 carta final.',
       'El crupier está obligado a pedir cartas hasta alcanzar al menos 17.'
     ],
     scoringTable: [
-      { item: 'Blackjack Natural (As + 10/J/Q/K)', value: 'Pago 3:2 (2.5x)', note: 'Ganas 1.5 veces tu apuesta si el crupier no tiene Blackjack.' },
+      { item: 'Blackjack Natural (As + 10/J/Q/K inicial)', value: 'Pago 3:2 (2.5x)', note: 'Ganas 1.5 veces tu apuesta si el crupier no tiene Blackjack.' },
+      { item: 'Dividir Pares (Split)', value: 'Hasta 4 manos', note: 'Cada mano separada juega y cobra por separado (un 21 dividido paga 2x).' },
       { item: 'Victoria regular', value: 'Pago 2.0x', note: 'Doblas tu ficha apostada.' },
       { item: 'Empate (Push)', value: 'Reembolso 1x', note: 'Recuperas tu apuesta exacta.' }
     ],
     proTips: [
-      'Doblar (2x) cuando tienes 10 u 11 frente a una carta débil del crupier (4, 5 o 6) es una de las jugadas más rentables.',
-      'Con 17 duro o más siempre conviene plantarse para no arriesgar un bust innecesario.'
+      'Divide siempre los pares de Ases (A-A) y Ochos (8-8), y divide 6-6 o 7-7 cuando el crupier muestre una carta débil (2 a 7).',
+      'Doblar (2x) cuando tienes 10 u 11 frente a una carta débil del crupier (4, 5 o 6) es una de las jugadas más rentables.'
     ],
     faq: [
-      { q: '¿Qué pasa si tengo dos Ases?', a: 'El motor cuenta automáticamente un As como 11 y el otro como 1 (total 12), ajustando ambos a 1 si pides y superas 21.' }
+      { q: '¿Qué cartas puedo dividir (Split)?', a: 'Cualquier par inicial del mismo valor en Blackjack (por ejemplo 6-6, A-A o incluso 10-Q porque ambos valen 10), siempre que tengas monedas suficientes.' }
     ]
   },
   poker: {
@@ -245,17 +247,17 @@ export const GAME_GUIDES = {
     category: 'english',
     categoryLabel: 'Baraja Inglesa',
     icon: '🎰',
-    players: '1 jugador',
-    modeBadge: 'Casino Arcade 250x',
+    players: '1 a 4 jugadores / bots en mesa',
+    modeBadge: 'Casino Arcade • 250x',
     deck: 'Baraja Inglesa de 52 cartas',
-    duration: '1 min por mano',
-    summary: 'Póker electrónico de 5 cartas: elige qué cartas congelar (HOLD), reemplaza las demás una sola vez y cobra premios de hasta 250x.',
-    objective: 'Armar al menos un Par de Jotas (J), Reinas (Q), Reyes (K) o Ases (A), o cualquier jugada superior de póker.',
-    setup: 'Eliges ficha y recibes 5 cartas descubiertas.',
+    duration: '1 – 3 min por mano',
+    summary: 'Póker electrónico de 5 cartas: juega solo o compite contra amigos y bots eligiendo qué cartas congelar (HOLD) para cobrar premios hasta 250x.',
+    objective: 'Armar al menos un Par de Jotas (J), Reinas (Q), Reyes (K) o Ases (A), o vencer a los demás jugadores de la mesa.',
+    setup: 'Configuras de 1 a 4 asientos (locales o Bots), eliges ficha y cada jugador juega su turno de 5 cartas.',
     howToPlay: [
       'Toca las cartas que quieres conservar para marcarlas con HOLD.',
-      'Pulsa "Cambiar Resto" para descartar las no marcadas y recibir reemplazos del mazo.',
-      'El sistema evalúa tu mano final contra la tabla de pagos resaltada.'
+      'Pulsa "Cambiar No Guardadas" para descartar las no marcadas y recibir reemplazos del mazo.',
+      'En mesas de 2 a 4 jugadores, al terminar todos los turnos se muestra un Marcador comparando la mejor mano.'
     ],
     scoringTable: [
       { item: 'Escalera Real', value: '250x', note: '10-J-Q-K-A del mismo palo.' },
@@ -277,22 +279,22 @@ export const GAME_GUIDES = {
     category: 'english',
     categoryLabel: 'Baraja Inglesa',
     icon: '🂡',
-    players: '1 jugador',
-    modeBadge: 'Paciencia +150 🪙',
+    players: '1 a 4 jugadores (Duelo o Carrera vs Bots)',
+    modeBadge: 'Paciencia • Duelo Misma Baraja',
     deck: 'Baraja Inglesa de 52 cartas',
     duration: '5 – 12 min',
-    summary: 'El clásico atemporal de paciencia: ordena las 52 cartas por palo desde el As hasta el Rey y utiliza Auto-Base para acelerar el cierre.',
+    summary: 'El clásico atemporal de paciencia: ordena las 52 cartas por palo del As al Rey solo, en Duelo por turnos con la misma baraja o en Carrera contra Bots.',
     objective: 'Mover todas las cartas a las 4 bases superiores (Picas, Corazones, Diamantes, Tréboles) en orden ascendente A → K.',
-    setup: '7 columnas escalonadas de 1 a 7 cartas (solo la superior visible) más 24 cartas en el Mazo superior.',
+    setup: 'Eliges modo Solo (1P), Duelo Local (2–4 jugadores con idéntica baraja inicial) o Carrera vs Bots.',
     howToPlay: [
       'En las 7 columnas ordena en forma descendente (K → 2) alternando colores rojo y negro.',
       'Las bases superiores reciben cartas del mismo palo empezando por el As (A) hasta el Rey (K).',
       'Solo un Rey (K) o una escalera encabezada por Rey puede colocarse en una columna vacía.',
-      'Usa doble clic o el botón "Auto-Base" cuando tengas las cartas desbloqueadas para subirlas directo.'
+      'En Duelo Local puedes pulsar "Terminar y Pasar Turno" para comparar cuántas cartas subió cada jugador con la misma baraja.'
     ],
     scoringTable: [
       { item: 'Completar las 4 Bases (52 cartas)', value: '+150 🪙 y +80 XP', note: 'Recompensa garantizada al completar la mesa.' },
-      { item: 'Cronómetro y Movimientos', value: 'Registro en vivo', note: 'Reta tu propio récord de tiempo.' }
+      { item: 'Podio de Duelo Misma Baraja', value: '+50 🪙 extra', note: 'Gana quien coloque más cartas en menos movimientos y tiempo.' }
     ],
     proTips: [
       'Destapa siempre primero las columnas con más cartas boca abajo para maximizar opciones.',
@@ -308,13 +310,13 @@ export const GAME_GUIDES = {
     category: 'english',
     categoryLabel: 'Baraja Inglesa',
     icon: '📈',
-    players: '1 jugador vs Probabilidad',
+    players: '1 a 6 jugadores / bots (Duelo de Racha)',
     modeBadge: 'Multiplicador hasta 6x',
     deck: 'Baraja Inglesa de 52 cartas',
-    duration: '30 seg – 2 min',
-    summary: 'Juego ágil de rachas y nervios de acero: predice si la siguiente carta será Mayor o Menor y cobra tu bote acumulado antes de fallar.',
+    duration: '30 seg – 3 min',
+    summary: 'Juego ágil de rachas y nervios de acero: predice si la siguiente carta será Mayor o Menor solo o compite por el mejor bote contra amigos y bots.',
     objective: 'Encadenar aciertos consecutivos multiplicando tu bote según la probabilidad matemática de cada carta y cobrar a tiempo.',
-    setup: 'Apuestas una ficha y se descubre tu carta inicial junto al mazo.',
+    setup: 'Eliges de 1 a 6 jugadores, apuestas ficha y cada asiento juega su racha por turno.',
     howToPlay: [
       'Compara la Carta Actual (el 2 es la más baja, el As A es la más alta).',
       'Pulsa "Mayor" o "Menor": los multiplicadores cambian dinámicamente según cuántas cartas favorecen cada lado (hasta 6x en jugadas extremas).',

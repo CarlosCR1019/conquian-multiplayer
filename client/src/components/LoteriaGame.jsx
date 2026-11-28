@@ -521,7 +521,7 @@ export const LoteriaGame = ({
 
                 <div className="section-label">Bots en Mesa</div>
                 <div className="bot-count-pills" style={{ marginBottom: '12px' }}>
-                  {[1, 2, 3, 5].map(n => (
+                  {[1, 2, 3, 4, 5, 6, 7].map(n => (
                     <button
                       key={n}
                       type="button"
@@ -589,7 +589,7 @@ export const LoteriaGame = ({
                 <OnlineRoomsPanel
                   socket={socket}
                   gameType="loteria"
-                  maxPlayersOptions={[2, 4, 6, 8]}
+                  maxPlayersOptions={[2, 3, 4, 6, 8]}
                   defaultMaxPlayers={8}
                   onCreateOnlineRoom={handleCreateOnlineRoom}
                   onJoinOnlineRoom={handleJoinOnlineRoom}

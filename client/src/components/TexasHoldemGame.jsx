@@ -575,6 +575,7 @@ export const TexasHoldemGame = ({
                     { count: 1, label: '1 Bot (2P)' },
                     { count: 2, label: '2 Bots (3P)' },
                     { count: 3, label: '3 Bots (4P)' },
+                    { count: 4, label: '4 Bots (5P)' },
                     { count: 5, label: '5 Bots (6P)' }
                   ].map((opt) => (
                     <button
@@ -599,7 +600,7 @@ export const TexasHoldemGame = ({
                 <OnlineRoomsPanel
                   socket={socket}
                   gameType="poker"
-                  maxPlayersOptions={[2, 4, 6]}
+                  maxPlayersOptions={[2, 3, 4, 5, 6]}
                   defaultMaxPlayers={6}
                   onCreateOnlineRoom={handleCreateOnlineRoom}
                   onJoinOnlineRoom={handleJoinOnlineRoom}

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { playSfx } from '../audio';
 import { PlayingCard } from './PlayingCard';
-import { OnlineRoomsPanel } from './OnlineRoomsPanel';
+import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
 import {
   DIFFICULTIES,
   REACTION_EMOJIS,
@@ -409,6 +409,23 @@ export const EscobaGame = ({
             </div>
           </motion.div>
         </div>
+      </div>
+    );
+  }
+
+  if (room && !room.isBotMatch && room.phase === 'lobby') {
+    return (
+      <div className="app-container" data-theme={theme} data-table={equippedTable}>
+        <OnlineWaitingRoom
+          room={room}
+          myId={effectiveMyId}
+          onCopyCode={copyRoomCode}
+          copiedCode={copiedCode}
+          onAddBot={addBotToOnlineRoom}
+          onStartMatch={executeDeal}
+          onLeaveRoom={onLeaveRoom}
+          title="🧹 Sala Online de Escoba del 15"
+        />
       </div>
     );
   }

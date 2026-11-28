@@ -55,10 +55,10 @@ const SPANISH_GAMES = [
     id: 'siete',
     title: 'Siete y Medio',
     icon: '🃏',
-    badge: 'Express 2.5x',
+    badge: '1–4P • 2.5x',
     badgeType: 'blue',
-    tags: ['vs Banca', 'Figuras 0.5', 'Pago 2.5x'],
-    description: 'Acércate a 7.5 sin pasarte y vence a la Banca con Siete y Medio Real.',
+    tags: ['1 a 4 Jugadores', 'Figuras 0.5', 'Pago 2.5x'],
+    description: 'Acércate a 7.5 sin pasarte: juega solo o añade amigos y bots en la misma mesa.',
     cta: 'Jugar Ahora'
   },
   {
@@ -78,10 +78,10 @@ const ENGLISH_GAMES = [
     id: 'blackjack',
     title: 'Blackjack 21',
     icon: '♠️',
-    badge: 'Casino • 3:2',
+    badge: '1–4P • Split ✂️',
     badgeType: 'gold',
-    tags: ['Ases 1/11', 'Doblar 2x', 'Natural 2.5x'],
-    description: 'Alcanza 21 antes que el crupier sin pasarte. Incluye Doblar y Blackjack 3:2.',
+    tags: ['Dividir Pares', 'Doblar 2x', '1 a 4 Jugadores'],
+    description: 'Alcanza 21 antes que el crupier: divide pares, dobla tu apuesta y suma amigos o bots.',
     cta: 'Jugar 21'
   },
   {
@@ -98,30 +98,30 @@ const ENGLISH_GAMES = [
     id: 'videopoker',
     title: 'Video Poker',
     icon: '🎰',
-    badge: 'Pago 250x',
+    badge: '1–4P • 250x',
     badgeType: 'blue',
-    tags: ['Jotas o Mejor', 'Guardar Cartas', 'Tabla 250x'],
-    description: 'Conserva tus mejores cartas, cambia el resto y cobra premios hasta Escalera Real.',
+    tags: ['1 a 4 Jugadores', 'Guardar Cartas', 'Tabla 250x'],
+    description: 'Conserva tus mejores cartas, compite en mesa hasta 4P y cobra hasta Escalera Real.',
     cta: 'Jugar Video Poker'
   },
   {
     id: 'solitaire',
     title: 'Solitario Klondike',
     icon: '🂡',
-    badge: 'Clásico • +150 🪙',
+    badge: '1–4P • Duelo',
     badgeType: 'emerald',
-    tags: ['7 Columnas', 'Auto-Base', '+150 🪙'],
-    description: 'Ordena las 52 cartas en las 4 bases del As al Rey. Incluye botón Auto-Base.',
+    tags: ['Misma Baraja', 'Carrera vs Bots', '+150 🪙'],
+    description: 'Ordena las 52 cartas solo, en duelo por turnos con la misma baraja o en carrera contra bots.',
     cta: 'Jugar Solitario'
   },
   {
     id: 'hilo',
     title: 'Mayor o Menor',
     icon: '📈',
-    badge: 'Racha • 6x',
+    badge: '1–6P • 6x',
     badgeType: 'gold',
-    tags: ['Multiplicador Dinámico', 'Hasta 6x', 'Cash-Out'],
-    description: 'Adivina si la siguiente carta será mayor o menor, multiplica tu bote y cobra a tiempo.',
+    tags: ['1 a 6 Jugadores', 'Hasta 6x', 'Duelo de Racha'],
+    description: 'Adivina Mayor o Menor solo o compite en turnos contra amigos y bots por el mejor bote.',
     cta: 'Probar Suerte'
   }
 ];
