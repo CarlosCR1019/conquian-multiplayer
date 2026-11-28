@@ -34,10 +34,21 @@ import {
 const CARD_BY_ID = Object.fromEntries(LOTERIA_CARDS.map(c => [c.id, c]));
 const BOT_NAMES = ['Bot Lupita', 'Bot Pancho', 'Bot Valentina', 'Bot Emiliano', 'Bot Frida'];
 const SPEED_OPTIONS = [
-  { id: 'slow', label: 'Lento', ms: 3400 },
-  { id: 'normal', label: 'Normal', ms: 2400 },
-  { id: 'fast', label: 'Rápido', ms: 1550 }
+  { id: 'slow', label: 'Lento', ms: 5800, postSpeechPauseMs: 1400, minCardMs: 5800, maxSpeechWaitMs: 9500, speechRate: 0.94, speakVerso: true },
+  { id: 'normal', label: 'Normal', ms: 4600, postSpeechPauseMs: 950, minCardMs: 4600, maxSpeechWaitMs: 8500, speechRate: 1.0, speakVerso: true },
+  { id: 'fast', label: 'Rápido', ms: 2500, postSpeechPauseMs: 550, minCardMs: 2500, maxSpeechWaitMs: 4200, speechRate: 1.12, speakVerso: false }
 ];
+
+const pickSpanishVoice = () => {
+  if (typeof window === 'undefined' || !window.speechSynthesis?.getVoices) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices?.length) return null;
+  return (
+    voices.find((v) => /^es[-_]mx$/i.test(v.lang)) ||
+    voices.find((v) => /^es\b/i.test(v.lang)) ||
+    null
+  );
+};
 
 export const LoteriaGame = ({
   socket,
@@ -81,21 +92,86 @@ export const LoteriaGame = ({
 
   const timerRef = useRef(null);
   const botClaimTimerRef = useRef(null);
+  const speechSafetyTimerRef = useRef(null);
+  const speechStartTimerRef = useRef(null);
+  const utterRef = useRef(null);
+  const speechRunIdRef = useRef(0);
+  const pendingAdvanceRef = useRef(null);
+  const activeSpeedCfgRef = useRef(SPEED_OPTIONS[1]);
+  const voiceOnRef = useRef(voiceOn);
+  const mutedRef = useRef(muted);
   const activeRef = useRef(false);
   const prevOnlineCardRef = useRef(null);
 
   const isOnline = Boolean(onlineRoom && onlineRoom.gameType === 'loteria');
 
+  const clearLocalTimers = () => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (botClaimTimerRef.current) {
+      clearTimeout(botClaimTimerRef.current);
+      botClaimTimerRef.current = null;
+    }
+    if (speechSafetyTimerRef.current) {
+      clearTimeout(speechSafetyTimerRef.current);
+      speechSafetyTimerRef.current = null;
+    }
+    if (speechStartTimerRef.current) {
+      clearTimeout(speechStartTimerRef.current);
+      speechStartTimerRef.current = null;
+    }
+  };
+
   const stopVoice = () => {
+    if (speechSafetyTimerRef.current) {
+      clearTimeout(speechSafetyTimerRef.current);
+      speechSafetyTimerRef.current = null;
+    }
+    if (speechStartTimerRef.current) {
+      clearTimeout(speechStartTimerRef.current);
+      speechStartTimerRef.current = null;
+    }
+    if (utterRef.current) {
+      utterRef.current.onstart = null;
+      utterRef.current.onend = null;
+      utterRef.current.onerror = null;
+      utterRef.current = null;
+    }
     if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel();
+      }
     }
   };
 
   useEffect(() => {
+    voiceOnRef.current = voiceOn;
+    mutedRef.current = muted;
+    if (!voiceOn || muted) {
+      speechRunIdRef.current += 1;
+      stopVoice();
+      const pending = pendingAdvanceRef.current;
+      if (pending && activeRef.current) {
+        if (timerRef.current) clearTimeout(timerRef.current);
+        const runId = speechRunIdRef.current;
+        const fallbackDelay = Math.max(900, activeSpeedCfgRef.current.ms - 1000);
+        timerRef.current = setTimeout(() => {
+          if (activeRef.current && runId === speechRunIdRef.current) {
+            pendingAdvanceRef.current = null;
+            pending();
+          }
+        }, fallbackDelay);
+      }
+    }
+  }, [voiceOn, muted]);
+
+  useEffect(() => {
     return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-      if (botClaimTimerRef.current) clearTimeout(botClaimTimerRef.current);
+      pendingAdvanceRef.current = null;
+      speechRunIdRef.current += 1;
+      clearLocalTimers();
       stopVoice();
     };
   }, []);
@@ -105,16 +181,97 @@ export const LoteriaGame = ({
   const scaledReward = Math.round(modeCfg.reward * (1 + (botCount - 1) * 0.3));
   const scaledXp = Math.round(modeCfg.xp * (1 + (botCount - 1) * 0.2));
 
-  const speakCard = (card) => {
-    if (!voiceOn || muted || typeof window === 'undefined' || !window.speechSynthesis || !card) return;
+  const speakCard = (card, cfg = speedCfg, onSpeechDone = null) => {
+    speechRunIdRef.current += 1;
+    const runId = speechRunIdRef.current;
+    pendingAdvanceRef.current = onSpeechDone || null;
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+
+    const scheduleNext = (delayMs) => {
+      if (!onSpeechDone) return;
+      timerRef.current = setTimeout(() => {
+        if (activeRef.current && runId === speechRunIdRef.current) {
+          pendingAdvanceRef.current = null;
+          onSpeechDone();
+        }
+      }, delayMs);
+    };
+
+    if (!voiceOnRef.current || mutedRef.current || typeof window === 'undefined' || !window.speechSynthesis || !card) {
+      scheduleNext(cfg.ms);
+      return;
+    }
+
     try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(`${card.name}. ${card.verso}`);
+      const hadActiveSpeech = Boolean(window.speechSynthesis.speaking || window.speechSynthesis.pending);
+      stopVoice();
+      const text = cfg.speakVerso && card.verso ? `${card.name}. ${card.verso}` : `${card.name}`;
+      const utter = new SpeechSynthesisUtterance(text);
+      const voice = pickSpanishVoice();
+      if (voice) utter.voice = voice;
       utter.lang = 'es-MX';
-      utter.rate = 1.05;
-      window.speechSynthesis.speak(utter);
+      utter.rate = cfg.speechRate;
+      utterRef.current = utter;
+
+      const startedAt = Date.now();
+      let doneCalled = false;
+
+      const finishAfterSpeech = (usedFallback = false) => {
+        if (doneCalled || runId !== speechRunIdRef.current) return;
+        doneCalled = true;
+        if (speechStartTimerRef.current) {
+          clearTimeout(speechStartTimerRef.current);
+          speechStartTimerRef.current = null;
+        }
+        if (speechSafetyTimerRef.current) {
+          clearTimeout(speechSafetyTimerRef.current);
+          speechSafetyTimerRef.current = null;
+        }
+        utterRef.current = null;
+
+        if (!onSpeechDone || !activeRef.current) return;
+        const elapsed = Date.now() - startedAt;
+        const delay = usedFallback
+          ? Math.max(400, cfg.ms - elapsed)
+          : Math.max(cfg.postSpeechPauseMs, cfg.minCardMs - elapsed);
+        scheduleNext(delay);
+      };
+
+      utter.onstart = () => {
+        if (speechStartTimerRef.current) {
+          clearTimeout(speechStartTimerRef.current);
+          speechStartTimerRef.current = null;
+        }
+      };
+      utter.onend = () => finishAfterSpeech(false);
+      utter.onerror = () => finishAfterSpeech(true);
+
+      const maxWait = Math.min(cfg.maxSpeechWaitMs, Math.max(cfg.ms, 2200 + text.length * 90));
+      speechSafetyTimerRef.current = setTimeout(() => {
+        finishAfterSpeech(true);
+      }, maxWait);
+
+      const triggerSpeak = () => {
+        if (doneCalled || runId !== speechRunIdRef.current) return;
+        window.speechSynthesis.speak(utter);
+        speechStartTimerRef.current = setTimeout(() => {
+          if (doneCalled || runId !== speechRunIdRef.current) return;
+          if (!window.speechSynthesis?.speaking) {
+            finishAfterSpeech(true);
+          }
+        }, 650);
+      };
+
+      if (hadActiveSpeech) {
+        speechStartTimerRef.current = setTimeout(triggerSpeak, 45);
+      } else {
+        triggerSpeak();
+      }
     } catch {
-      // Ignore browser TTS unavailability
+      scheduleNext(cfg.ms);
     }
   };
 
@@ -130,7 +287,13 @@ export const LoteriaGame = ({
       const card = CARD_BY_ID[cardId];
       if (card) {
         playSfx('flip');
-        speakCard(card);
+        const spd = onlineRoom.speedMs || 4600;
+        const onlineSpeedCfg = spd <= 2700
+          ? SPEED_OPTIONS[2]
+          : spd >= 5000
+            ? SPEED_OPTIONS[0]
+            : { ...SPEED_OPTIONS[1], speechRate: 1.04 };
+        speakCard(card, onlineSpeedCfg);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -196,8 +359,9 @@ export const LoteriaGame = ({
   const endRound = ({ winnerId, winnerName, reason }) => {
     if (!activeRef.current) return;
     activeRef.current = false;
-    if (timerRef.current) clearInterval(timerRef.current);
-    if (botClaimTimerRef.current) clearTimeout(botClaimTimerRef.current);
+    pendingAdvanceRef.current = null;
+    speechRunIdRef.current += 1;
+    clearLocalTimers();
     stopVoice();
     setPhase('finished');
 
@@ -221,9 +385,13 @@ export const LoteriaGame = ({
   };
 
   const startRound = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    if (botClaimTimerRef.current) clearTimeout(botClaimTimerRef.current);
+    pendingAdvanceRef.current = null;
+    speechRunIdRef.current += 1;
+    clearLocalTimers();
     stopVoice();
+
+    const roundSpeedCfg = speedCfg;
+    activeSpeedCfgRef.current = roundSpeedCfg;
 
     const needsRescue = coins < modeCfg.stake;
     onChangeCoins((prev) => {
@@ -261,12 +429,11 @@ export const LoteriaGame = ({
     setRoundResult(null);
     setPhase('playing');
     playSfx('deal');
-    speakCard(firstCard);
 
     let stepIdx = 1;
     let botsSnapshot = updatedBots;
 
-    timerRef.current = setInterval(() => {
+    const advanceCard = () => {
       if (!activeRef.current) return;
       if (stepIdx >= freshDeck.length) {
         endRound({
@@ -281,7 +448,6 @@ export const LoteriaGame = ({
       stepIdx += 1;
       setCalledCount(stepIdx);
       playSfx('flip');
-      speakCard(nextCard);
 
       let botWinner = null;
       botsSnapshot = botsSnapshot.map((bot) => {
@@ -306,7 +472,13 @@ export const LoteriaGame = ({
           });
         }, 900);
       }
-    }, speedCfg.ms);
+
+      if (activeRef.current) {
+        speakCard(nextCard, roundSpeedCfg, advanceCard);
+      }
+    };
+
+    speakCard(firstCard, roundSpeedCfg, advanceCard);
   };
 
   const handleToggleCell = (cellIdx, card) => {
@@ -645,8 +817,9 @@ export const LoteriaGame = ({
                 className="btn btn-ghost"
                 style={{ padding: '7px 12px' }}
                 onClick={() => {
-                  if (timerRef.current) clearInterval(timerRef.current);
-                  if (botClaimTimerRef.current) clearTimeout(botClaimTimerRef.current);
+                  pendingAdvanceRef.current = null;
+                  speechRunIdRef.current += 1;
+                  clearLocalTimers();
                   activeRef.current = false;
                   stopVoice();
                   setPhase('lobby');

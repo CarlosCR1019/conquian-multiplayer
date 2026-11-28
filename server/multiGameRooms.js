@@ -622,7 +622,7 @@ const sanitizePartyRoom = (room, viewerId) => {
     basePayload.blockedTotals = room.blockedTotals || null;
   } else if (room.gameType === 'loteria') {
     basePayload.winMode = room.winMode || 'linea';
-    basePayload.speedMs = room.speedMs || 2400;
+    basePayload.speedMs = room.speedMs || 4600;
     basePayload.calledIds = room.calledIds || [];
     basePayload.currentCardId = room.calledIds && room.calledIds.length > 0
       ? room.calledIds[room.calledIds.length - 1]
@@ -1151,7 +1151,7 @@ const registerMultiGameHandlers = ({
       gameId: null,
       disconnectTimers: {},
       winMode: options.winMode || 'linea',
-      speedMs: Math.max(1200, Math.min(4000, Number(options.speedMs) || 2400)),
+      speedMs: Math.max(1800, Math.min(7500, Number(options.speedMs) || 4600)),
       calledIds: [],
       loteriaDeckIds: []
     };
@@ -1419,7 +1419,7 @@ const registerMultiGameHandlers = ({
 
     cleanupPartyRoomTimers(room);
     if (winMode) room.winMode = winMode;
-    if (speedMs) room.speedMs = Math.max(1200, Math.min(4000, Number(speedMs) || 2400));
+    if (speedMs) room.speedMs = Math.max(1800, Math.min(7500, Number(speedMs) || 4600));
 
     const winModeCfg = LOTERIA_WIN_MODES.find(m => m.id === room.winMode) || LOTERIA_WIN_MODES[0];
     const activePlayersCount = Math.max(2, Object.keys(room.players).length);
