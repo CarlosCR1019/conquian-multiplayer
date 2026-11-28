@@ -63,7 +63,7 @@ export const Lobby = ({
 
   if (!playerName) {
     return (
-      <div className="app-container" data-theme={theme} data-table={equippedTable}>
+      <div className="app-container casino-hub-shell" data-theme={theme} data-table={equippedTable}>
         <div className="lobby">
           <motion.div
             initial={{ opacity: 0.85, y: 10, scale: 0.98 }}
@@ -108,7 +108,7 @@ export const Lobby = ({
   }
 
   return (
-    <div className="app-container" data-theme={theme} data-table={equippedTable}>
+    <div className="app-container casino-hub-shell" data-theme={theme} data-table={equippedTable}>
       <div className="lobby lobby-scrollable">
         <motion.div
           initial={{ opacity: 0, y: 16 }}

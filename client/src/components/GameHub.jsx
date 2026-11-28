@@ -186,19 +186,22 @@ export const GameHub = ({
 
   if (!playerName) {
     return (
-      <div className="app-container" data-theme={theme} data-table={equippedTable}>
+      <div className="app-container casino-hub-shell" data-theme={theme} data-table={equippedTable}>
         <div className="lobby">
           <motion.div
             initial={{ opacity: 0.85, y: 10, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.2 }}
-            className="lobby-box glass"
-            style={{ maxWidth: '450px' }}
+            className="lobby-box glass vip-gate-card"
+            style={{ maxWidth: '460px' }}
           >
-            <div className="lobby-emblem">🪙 ♠ ♥ ♦ ♣</div>
-            <h1 className="lobby-title" style={{ fontSize: '3rem', marginBottom: '6px' }}>Salón Clásico</h1>
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <span className="pill-badge">GRAND SALÓN VIP</span>
+            </div>
+            <div className="lobby-emblem">♠ ♥ ♦ ♣</div>
+            <h1 className="lobby-title" style={{ fontSize: '3rem', marginBottom: '4px' }}>Salón Clásico</h1>
             <p style={{ color: 'var(--text-muted)', marginBottom: '12px' }}>
-              12 Juegos de Baraja Española, Inglesa y Mesa Mexicana
+              Mesas Privadas · Baraja Española, Inglesa y Clásicos Mexicanos
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -221,7 +224,7 @@ export const GameHub = ({
                 style={{ justifyContent: 'center', fontSize: '1.05rem' }}
               >
                 <LogIn size={20} />
-                Entrar al Salón
+                Entrar al Casino VIP
               </button>
             </div>
           </motion.div>
@@ -233,7 +236,7 @@ export const GameHub = ({
   const renderGameCard = (game) => (
     <motion.div key={game.id} whileHover={{ y: -4 }} className="game-card">
       <div className="game-card-top">
-        <span className="game-card-icon">{game.icon}</span>
+        <span className="game-card-icon game-card-emblem">{game.icon}</span>
         <span className={`game-badge game-badge-${game.badgeType}`}>{game.badge}</span>
       </div>
       <h3 className="game-card-title">{game.title}</h3>
@@ -267,7 +270,7 @@ export const GameHub = ({
   );
 
   return (
-    <div className="app-container" data-theme={theme} data-table={equippedTable}>
+    <div className="app-container casino-hub-shell" data-theme={theme} data-table={equippedTable}>
       <div className="lobby lobby-scrollable">
         <motion.div
           initial={{ opacity: 0, y: 14 }}
@@ -280,10 +283,10 @@ export const GameHub = ({
             <div style={{ textAlign: 'left' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 <h1 className="lobby-title" style={{ margin: 0 }}>Salón Clásico</h1>
-                <span className="pill-badge">12 Juegos Disponibles</span>
+                <span className="pill-badge">Grand Casino VIP</span>
               </div>
               <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', marginTop: '4px' }}>
-                Cartas, Dominó, Lotería y Fiesta Local — tus monedas, XP y colección se comparten en todo el salón
+                Mesas VIP de Baraja Española, Inglesa y Clásicos Mexicanos — tu ficha, XP y colección se comparten en todo el club
               </p>
             </div>
 
@@ -306,7 +309,7 @@ export const GameHub = ({
                 <BookOpen size={18} color="#60a5fa" />
                 <span className="hide-xs">Guías</span>
               </button>
-              <button className="icon-btn" onClick={onOpenShop} title="Tienda de Reversos y Tapetes">
+              <button className="icon-btn" onClick={onOpenShop} title="Boutique VIP de Reversos y Tapetes">
                 <Palette size={18} color="#fbbf24" />
                 <span className="hide-xs">Tienda</span>
               </button>
@@ -319,6 +322,29 @@ export const GameHub = ({
                 title={theme === 'dark' ? 'Tema Claro' : 'Tema Oscuro'}
               >
                 {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+              </button>
+            </div>
+          </div>
+
+          {/* VIP Casino Hero Showcase */}
+          <div className="casino-hero-banner">
+            <div className="casino-hero-copy">
+              <span className="casino-eyebrow">MONTE CARLO · CLUB PRIVÉ</span>
+              <h2 className="casino-hero-heading">Mesas VIP de Cartas &amp; Clásicos</h2>
+              <p>Acceso directo a las salas privadas de mayor prestigio sin esperar.</p>
+            </div>
+            <div className="vip-quick-strip">
+              <button type="button" className="vip-quick-btn" onClick={() => onSelectGame('conquian')}>
+                👑 Conquián
+              </button>
+              <button type="button" className="vip-quick-btn" onClick={() => onSelectGame('blackjack')}>
+                ♠️ Blackjack 21
+              </button>
+              <button type="button" className="vip-quick-btn" onClick={() => onSelectGame('poker')}>
+                🤠 Texas Hold&apos;em
+              </button>
+              <button type="button" className="vip-quick-btn" onClick={() => onSelectGame('videopoker')}>
+                🎰 Video Poker
               </button>
             </div>
           </div>

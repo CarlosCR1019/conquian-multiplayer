@@ -98,35 +98,35 @@ export const CARD_BACKS = [
 export const TABLE_THEMES = [
   {
     id: 'emerald',
-    name: 'Fieltro Esmeralda',
+    name: 'Fieltro Monte Carlo',
     price: 0,
     badge: 'Gratis',
-    preview: 'linear-gradient(135deg, #065f46, #022c22)',
-    description: 'Tapete clásico de casino con iluminación cenital cálida.'
+    preview: 'radial-gradient(circle at 50% 35%, #116244, #05261a 75%, #020e09 100%)',
+    description: 'Paño verde casino profesional con iluminación cenital dorada.'
   },
   {
     id: 'royal',
-    name: 'Azul Club Nocturno',
+    name: 'Azul Mónaco VIP',
     price: 200,
     badge: 'VIP',
-    preview: 'linear-gradient(135deg, #1e3a8a, #0f172a)',
-    description: 'Paño azul medianoche con reflejos zafiro y oro.'
+    preview: 'radial-gradient(circle at 50% 35%, #1e3f8f, #0b1636 75%, #040918 100%)',
+    description: 'Tapete azul medianoche de club privado con acentos zafiro y oro.'
   },
   {
     id: 'cantina',
-    name: 'Salón Burdeos',
+    name: 'Terciopelo Burdeos',
     price: 300,
     badge: 'Clásico',
-    preview: 'linear-gradient(135deg, #7f1d1d, #2a0a0a)',
-    description: 'Terciopelo vino tinto con ambiente de cantina tradicional.'
+    preview: 'radial-gradient(circle at 50% 35%, #7c1824, #2b070c 75%, #130305 100%)',
+    description: 'Paño rojo imperial de salón alto con reflejos champán.'
   },
   {
     id: 'talavera',
-    name: 'Turquesa Talavera',
+    name: 'Turquesa Riviera',
     price: 450,
-    badge: 'Especial',
-    preview: 'linear-gradient(135deg, #0e7490, #083344)',
-    description: 'Azul cerámico vibrante con detalles dorados.'
+    badge: 'Élite',
+    preview: 'radial-gradient(circle at 50% 35%, #0e6378, #062834 75%, #021218 100%)',
+    description: 'Azul petróleo exclusivo con filo dorado ceremonial.'
   }
 ];
 
