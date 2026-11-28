@@ -19,6 +19,14 @@ const {
   scoreEscobaRound,
   chooseEscobaAIMove
 } = require('./escobaLogic');
+const {
+  generateLoteriaTablaIds,
+  sanitizePartyRoom,
+  cleanupPartyRoomTimers,
+  migratePartyPlayerId,
+  listOpenRooms,
+  registerMultiGameHandlers
+} = require('./multiGameRooms');
 
 const app = express();
 app.use(cors());
@@ -80,6 +88,9 @@ const clearRoomDisconnectTimers = (room) => {
 
 const sanitizeRoomForPlayer = (room, viewerId) => {
   const gameType = room.gameType || 'conquian';
+  if (['brisca', 'domino', 'loteria', 'poker'].includes(gameType)) {
+    return sanitizePartyRoom(room, viewerId);
+  }
   const sanitizedPlayers = {};
   for (const [playerId, player] of Object.entries(room.players)) {
     const revealHand = playerId === viewerId || Boolean(room.winner);
@@ -117,8 +128,11 @@ const sanitizeRoomForPlayer = (room, viewerId) => {
     id: room.id,
     viewerId,
     gameType,
+    hostId: room.hostId || null,
+    isPublic: Boolean(room.isPublic),
     isBotMatch: room.isBotMatch,
-    botCount: room.botCount || 1,
+    hasBots: Boolean(room.hasBots),
+    botCount: Object.values(room.players).filter(p => p.isBot).length,
     maxPlayers: room.maxPlayers || 2,
     difficulty: room.difficulty,
     gameMode: room.gameMode,
@@ -160,6 +174,10 @@ const emitRoomState = (roomId) => {
     if (playerId.startsWith('bot_')) continue;
     io.to(playerId).emit('roomUpdated', sanitizeRoomForPlayer(room, playerId));
   }
+};
+
+const broadcastRoomsList = () => {
+  io.emit('roomsListUpdated', { rooms: listOpenRooms(rooms) });
 };
 
 const applyWinningPartition = (room, playerId, melds, popDiscard = false) => {
@@ -241,7 +259,7 @@ const advanceTurn = (room, actorId, customAction) => {
 
 const runAITurn = (roomId) => {
   const initialRoom = rooms[roomId];
-  if (!initialRoom || !initialRoom.isBotMatch || initialRoom.winner) return;
+  if (!initialRoom || (!initialRoom.isBotMatch && !initialRoom.hasBots) || initialRoom.winner) return;
 
   const botId = initialRoom.currentTurn;
   if (!botId || !botId.startsWith('bot_') || !initialRoom.players[botId]) return;
@@ -494,7 +512,7 @@ const finishEscobaTurn = (room, actorId) => {
 
 const runEscobaAITurn = (roomId) => {
   const initialRoom = rooms[roomId];
-  if (!initialRoom || initialRoom.gameType !== 'escoba' || !initialRoom.isBotMatch || initialRoom.winner) return;
+  if (!initialRoom || initialRoom.gameType !== 'escoba' || (!initialRoom.isBotMatch && !initialRoom.hasBots) || initialRoom.winner) return;
 
   const botId = initialRoom.currentTurn;
   if (!botId || !botId.startsWith('bot_') || !initialRoom.players[botId]) return;
@@ -533,7 +551,18 @@ const runEscobaAITurn = (roomId) => {
 };
 
 io.on('connection', (socket) => {
-  socket.on('createRoom', ({ roomId, playerName, isBotMatch, botCount = 1, maxPlayers = 2, difficulty = 'medium', gameMode = 'classic', playerToken }, callback) => {
+  registerMultiGameHandlers({
+    io,
+    socket,
+    rooms,
+    emitRoomState,
+    broadcastRoomsList,
+    logEvent,
+    getDifficultyConfig,
+    getBotName
+  });
+
+  socket.on('createRoom', ({ roomId, playerName, isBotMatch, botCount = 1, maxPlayers = 2, isPublic, difficulty = 'medium', gameMode = 'classic', playerToken }, callback) => {
     if (!roomId || rooms[roomId]) {
       return callback?.({ success: false, error: 'La sala ya existe o es inválida' });
     }
@@ -547,11 +576,15 @@ io.on('connection', (socket) => {
     const effectiveMaxPlayers = isBotMatch
       ? bots + 1
       : Math.max(2, Math.min(4, Number(maxPlayers) || 2));
+    const roomPublic = typeof isPublic === 'boolean' ? isPublic : !isBotMatch;
 
     rooms[roomId] = {
       id: roomId,
       gameType: 'conquian',
+      hostId: socket.id,
+      isPublic: roomPublic,
       isBotMatch: Boolean(isBotMatch),
+      hasBots: Boolean(isBotMatch),
       botCount: bots,
       maxPlayers: effectiveMaxPlayers,
       difficulty: diffCfg.id,
@@ -601,11 +634,12 @@ io.on('connection', (socket) => {
       };
     }
 
-    logEvent('room_created', { roomId, gameType: 'conquian', isBotMatch: Boolean(isBotMatch), botCount: bots, difficulty: diffCfg.id });
+    logEvent('room_created', { roomId, gameType: 'conquian', isBotMatch: Boolean(isBotMatch), maxPlayers: effectiveMaxPlayers, isPublic: roomPublic });
+    broadcastRoomsList();
     callback?.({ success: true, room: sanitizeRoomForPlayer(rooms[roomId], socket.id) });
   });
 
-  socket.on('createEscobaRoom', ({ roomId, playerName, isBotMatch, botCount = 1, maxPlayers = 2, difficulty = 'medium', playerToken }, callback) => {
+  socket.on('createEscobaRoom', ({ roomId, playerName, isBotMatch, botCount = 1, maxPlayers = 2, isPublic, difficulty = 'medium', playerToken }, callback) => {
     if (!roomId || rooms[roomId]) {
       return callback?.({ success: false, error: 'La sala ya existe o es inválida' });
     }
@@ -618,11 +652,15 @@ io.on('connection', (socket) => {
     const effectiveMaxPlayers = isBotMatch
       ? bots + 1
       : Math.max(2, Math.min(4, Number(maxPlayers) || 2));
+    const roomPublic = typeof isPublic === 'boolean' ? isPublic : !isBotMatch;
 
     rooms[roomId] = {
       id: roomId,
       gameType: 'escoba',
+      hostId: socket.id,
+      isPublic: roomPublic,
       isBotMatch: Boolean(isBotMatch),
+      hasBots: Boolean(isBotMatch),
       botCount: bots,
       maxPlayers: effectiveMaxPlayers,
       difficulty: diffCfg.id,
@@ -678,13 +716,14 @@ io.on('connection', (socket) => {
       };
     }
 
-    logEvent('room_created', { roomId, gameType: 'escoba', isBotMatch: Boolean(isBotMatch), botCount: bots, difficulty: diffCfg.id });
+    logEvent('room_created', { roomId, gameType: 'escoba', isBotMatch: Boolean(isBotMatch), maxPlayers: effectiveMaxPlayers, isPublic: roomPublic });
+    broadcastRoomsList();
     callback?.({ success: true, room: sanitizeRoomForPlayer(rooms[roomId], socket.id) });
   });
 
   socket.on('joinRoom', ({ roomId, playerName, playerToken }, callback) => {
     const room = rooms[roomId];
-    if (room && Object.keys(room.players).length < (room.maxPlayers || 2) && !room.isBotMatch) {
+    if (room && Object.keys(room.players).length < (room.maxPlayers || 2) && !room.isBotMatch && room.phase === 'lobby') {
       const nextSeat = Object.keys(room.players).length + 1;
       room.players[socket.id] = {
         id: socket.id,
@@ -694,14 +733,20 @@ io.on('connection', (socket) => {
         disconnected: false,
         hand: [],
         captured: [],
-        escobas: 0
+        escobas: 0,
+        points: 0,
+        stack: 500,
+        bet: 0,
+        tablaIds: room.gameType === 'loteria' ? generateLoteriaTablaIds() : [],
+        markedIndices: []
       };
       socket.join(roomId);
-      logEvent('room_joined', { roomId, playerCount: Object.keys(room.players).length });
+      logEvent('room_joined', { roomId, gameType: room.gameType, playerCount: Object.keys(room.players).length });
       callback?.({ success: true, room: sanitizeRoomForPlayer(room, socket.id) });
       emitRoomState(roomId);
+      broadcastRoomsList();
     } else {
-      callback?.({ success: false, error: 'Sala llena o no encontrada' });
+      callback?.({ success: false, error: 'Sala llena, ya iniciada o no encontrada' });
     }
   });
 
@@ -732,7 +777,7 @@ io.on('connection', (socket) => {
         disconnected: false
       };
 
-      for (const group of room.table) {
+      for (const group of room.table || []) {
         if (group.ownerId === oldSocketId) group.ownerId = socket.id;
       }
       if (room.currentTurn === oldSocketId) room.currentTurn = socket.id;
@@ -742,6 +787,7 @@ io.on('connection', (socket) => {
         room.exchangeSelections[socket.id] = room.exchangeSelections[oldSocketId];
         delete room.exchangeSelections[oldSocketId];
       }
+      migratePartyPlayerId(room, oldSocketId, socket.id);
     } else {
       player.disconnected = false;
     }
@@ -757,10 +803,10 @@ io.on('connection', (socket) => {
     callback?.({ success: true, room: sanitizeRoomForPlayer(room, socket.id) });
     emitRoomState(roomId);
 
-    if (room.isBotMatch && !room.winner && room.phase === 'playing' && room.currentTurn?.startsWith('bot_') && !room.aiThinking) {
+    if ((room.isBotMatch || room.hasBots) && !room.winner && room.phase === 'playing' && room.currentTurn?.startsWith('bot_') && !room.aiThinking) {
       if (room.gameType === 'escoba') {
         runEscobaAITurn(roomId);
-      } else {
+      } else if (room.gameType === 'conquian') {
         runAITurn(roomId);
       }
     }
@@ -782,16 +828,23 @@ io.on('connection', (socket) => {
     const remainingHumans = Object.values(room.players).filter(p => !p.isBot);
     if (remainingHumans.length === 0) {
       clearRoomDisconnectTimers(room);
+      cleanupPartyRoomTimers(room);
       delete rooms[roomId];
       logEvent('room_closed', { roomId, reason: 'leave' });
+      broadcastRoomsList();
     } else {
       clearRoomDisconnectTimers(room);
-      if (remainingHumans.length === 1 && !room.isBotMatch) {
+      if (room.hostId === socket.id) {
+        room.hostId = remainingHumans[0].id;
+      }
+      if (room.phase !== 'lobby' && !room.winner && remainingHumans.length === 1 && !room.isBotMatch && !room.hasBots) {
+        cleanupPartyRoomTimers(room);
         room.winner = remainingHumans[0].id;
         room.winReason = 'Tu oponente abandonó la sala.';
         room.aiThinking = false;
       }
       emitRoomState(roomId);
+      broadcastRoomsList();
     }
   });
 
@@ -827,7 +880,7 @@ io.on('connection', (socket) => {
       }
     }
 
-    if (room.isBotMatch) {
+    if (room.isBotMatch || room.hasBots) {
       for (const [botId, p] of Object.entries(room.players)) {
         if (!p.isBot) continue;
         const chosen = chooseExchangeCard(p.hand, room.difficulty);
@@ -838,6 +891,7 @@ io.on('connection', (socket) => {
     }
 
     emitRoomState(roomId);
+    broadcastRoomsList();
   });
 
   socket.on('selectExchangeCard', ({ roomId, cardId }) => {
@@ -1198,7 +1252,7 @@ io.on('connection', (socket) => {
     emitRoomState(roomId);
     callback?.({ success: true });
 
-    if (room.isBotMatch && !room.winner && room.currentTurn?.startsWith('bot_')) {
+    if ((room.isBotMatch || room.hasBots) && !room.winner && room.currentTurn?.startsWith('bot_')) {
       runAITurn(roomId);
     }
   });
@@ -1311,7 +1365,7 @@ io.on('connection', (socket) => {
           text: `${player.name} descartó ${discarded.value} de ${discarded.suit}`
         });
         emitRoomState(roomId);
-        if (room.isBotMatch && !room.winner && room.currentTurn?.startsWith('bot_')) {
+        if ((room.isBotMatch || room.hasBots) && !room.winner && room.currentTurn?.startsWith('bot_')) {
           runAITurn(roomId);
         }
         return;
@@ -1373,7 +1427,7 @@ io.on('connection', (socket) => {
 
     emitRoomState(roomId);
 
-    if (room.isBotMatch && !room.winner && room.currentTurn?.startsWith('bot_')) {
+    if ((room.isBotMatch || room.hasBots) && !room.winner && room.currentTurn?.startsWith('bot_')) {
       runAITurn(roomId);
     }
   });
@@ -1413,7 +1467,7 @@ io.on('connection', (socket) => {
     emitRoomState(roomId);
     callback?.({ success: true });
 
-    if (room.isBotMatch && !room.winner && room.currentTurn?.startsWith('bot_')) {
+    if ((room.isBotMatch || room.hasBots) && !room.winner && room.currentTurn?.startsWith('bot_')) {
       runAITurn(roomId);
     }
   });
@@ -1455,6 +1509,7 @@ io.on('connection', (socket) => {
     };
 
     emitRoomState(roomId);
+    broadcastRoomsList();
   });
 
   socket.on('playEscobaCard', ({ roomId, cardId, tableCardIds = [] }, callback) => {
@@ -1493,7 +1548,7 @@ io.on('connection', (socket) => {
     emitRoomState(roomId);
     callback?.({ success: true });
 
-    if (room.isBotMatch && !room.winner && room.currentTurn?.startsWith('bot_')) {
+    if ((room.isBotMatch || room.hasBots) && !room.winner && room.currentTurn?.startsWith('bot_')) {
       runEscobaAITurn(roomId);
     }
   });
@@ -1522,20 +1577,25 @@ io.on('connection', (socket) => {
         const remainingHumans = Object.values(room.players).filter(p => !p.isBot);
         if (remainingHumans.length === 0) {
           clearRoomDisconnectTimers(room);
+          cleanupPartyRoomTimers(room);
           delete rooms[roomId];
           logEvent('room_closed', { roomId, reason: 'disconnect_idle' });
         } else {
-          if (remainingHumans.length === 1 && !room.isBotMatch && !room.winner) {
+          if (room.hostId === socket.id) {
+            room.hostId = remainingHumans[0].id;
+          }
+          if (remainingHumans.length === 1 && !room.isBotMatch && !room.hasBots && !room.winner && room.phase !== 'lobby') {
             room.winner = remainingHumans[0].id;
             room.winReason = 'El oponente se desconectó.';
           }
           room.aiThinking = false;
           emitRoomState(roomId);
         }
+        broadcastRoomsList();
         continue;
       }
 
-      // Active match (PvP and Bot rooms): grace period for seamless reconnect
+      // Active match: grace period for seamless reconnect
       player.disconnected = true;
       const token = player.token;
       room.lastAction = {
@@ -1562,10 +1622,16 @@ io.on('connection', (socket) => {
         const remainingHumans = Object.values(latestRoom.players).filter(p => !p.isBot);
         if (remainingHumans.length === 0) {
           clearRoomDisconnectTimers(latestRoom);
+          cleanupPartyRoomTimers(latestRoom);
           delete rooms[roomId];
           logEvent('room_expired', { roomId, reason: 'reconnect_timeout' });
+          broadcastRoomsList();
         } else {
-          if (!latestRoom.winner && remainingHumans.length === 1 && !latestRoom.isBotMatch) {
+          if (latestRoom.hostId === disconnectedId) {
+            latestRoom.hostId = remainingHumans[0].id;
+          }
+          if (!latestRoom.winner && remainingHumans.length === 1 && !latestRoom.isBotMatch && !latestRoom.hasBots) {
+            cleanupPartyRoomTimers(latestRoom);
             latestRoom.winner = remainingHumans[0].id;
             latestRoom.winReason = `${stillDisconnected.name} no regresó a tiempo.`;
           }

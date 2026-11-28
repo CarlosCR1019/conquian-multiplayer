@@ -7,11 +7,9 @@ import {
   Check,
   Copy,
   Lightbulb,
-  LogIn,
   LogOut,
   Moon,
   Palette,
-  Plus,
   RotateCcw,
   Sparkles,
   Star,
@@ -24,6 +22,7 @@ import {
 } from 'lucide-react';
 import { playSfx } from '../audio';
 import { PlayingCard } from './PlayingCard';
+import { OnlineRoomsPanel } from './OnlineRoomsPanel';
 import {
   DIFFICULTIES,
   REACTION_EMOJIS,
@@ -50,6 +49,7 @@ export const EscobaGame = ({
   roomInput,
   onChangeRoomInput,
   onOpenShop,
+  onOpenGuide,
   onBackToHub,
   equippedBack = 'classic',
   equippedTable = 'emerald',
@@ -122,16 +122,16 @@ export const EscobaGame = ({
     );
   };
 
-  const createPvPRoom = () => {
+  const createPvPRoom = ({ maxPlayers = 2, isPublic = true } = {}) => {
     const roomId = 'E' + Math.random().toString(36).substring(2, 5).toUpperCase();
     socket.emit(
       'createEscobaRoom',
-      { roomId, playerName, isBotMatch: false, difficulty, playerToken },
+      { roomId, playerName, isBotMatch: false, maxPlayers, isPublic, difficulty, playerToken },
       (res) => {
         if (res?.success) {
           localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: false }));
           setRoom(res.room);
-          addToast?.(`Sala de Escoba ${roomId} creada.`, 'success');
+          addToast?.(`Sala de Escoba ${roomId} (${maxPlayers}P) creada.`, 'success');
         } else {
           addToast?.(res?.error || 'No se pudo crear la sala.', 'error');
         }
@@ -139,8 +139,8 @@ export const EscobaGame = ({
     );
   };
 
-  const joinPvPRoom = () => {
-    const cleanCode = roomInput.trim().toUpperCase();
+  const joinPvPRoom = (codeParam) => {
+    const cleanCode = (typeof codeParam === 'string' ? codeParam : roomInput).trim().toUpperCase();
     if (!cleanCode) return addToast?.('Ingresa el código de la sala.', 'warning');
     socket.emit('joinRoom', { roomId: cleanCode, playerName, playerToken }, (res) => {
       if (res?.success) {
@@ -149,6 +149,15 @@ export const EscobaGame = ({
         addToast?.(`Te uniste a la sala ${cleanCode}.`, 'success');
       } else {
         addToast?.(res?.error || 'No se pudo unir a la sala.', 'error');
+      }
+    });
+  };
+
+  const addBotToOnlineRoom = () => {
+    if (!room) return;
+    socket.emit('addBotToRoom', { roomId: room.id, difficulty }, (res) => {
+      if (!res?.success && res?.error) {
+        addToast?.(res.error, 'warning');
       }
     });
   };
@@ -313,8 +322,8 @@ export const EscobaGame = ({
 
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <div className="stat-pill coins-pill"><span>🪙</span><strong>{coins}</strong></div>
-                <button className="icon-btn" onClick={onOpenShop} title="Tienda"><Palette size={18} color="#fbbf24" /></button>
-                <button className="icon-btn" onClick={() => setRulesOpen(true)} title="Reglas"><BookOpen size={18} /></button>
+            <button className="icon-btn" onClick={onOpenShop} title="Tienda"><Palette size={18} color="#fbbf24" /></button>
+            <button className="icon-btn" onClick={() => (onOpenGuide ? onOpenGuide('escoba') : setRulesOpen(true))} title="Guía y Reglas"><BookOpen size={18} /></button>
                 <button className="icon-btn" onClick={onToggleMute}>{muted ? <VolumeX size={18} /> : <Volume2 size={18} />}</button>
                 <button className="icon-btn" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
               </div>
@@ -386,24 +395,17 @@ export const EscobaGame = ({
               </button>
             </div>
 
-            <div className="multiplayer-row">
-              <button className="btn" onClick={createPvPRoom} style={{ flex: 1, justifyContent: 'center' }}>
-                <Plus size={18} /> Crear Sala 1v1
-              </button>
-              <div className="join-inline">
-                <input
-                  type="text"
-                  className="input-field"
-                  placeholder="Código (ej. E4K9)"
-                  value={roomInput}
-                  onChange={(e) => onChangeRoomInput(e.target.value.toUpperCase())}
-                  onKeyDown={(e) => e.key === 'Enter' && joinPvPRoom()}
-                  maxLength={10}
-                />
-                <button className="btn btn-gold" onClick={joinPvPRoom}>
-                  <LogIn size={18} /> Unirse
-                </button>
-              </div>
+            <div className="section-block">
+              <OnlineRoomsPanel
+                socket={socket}
+                gameType="escoba"
+                maxPlayersOptions={[2, 3, 4]}
+                defaultMaxPlayers={2}
+                onCreateOnlineRoom={createPvPRoom}
+                onJoinOnlineRoom={joinPvPRoom}
+                roomInput={roomInput}
+                onChangeRoomInput={onChangeRoomInput}
+              />
             </div>
           </motion.div>
         </div>
@@ -458,9 +460,19 @@ export const EscobaGame = ({
               </span>
             )}
             <button className="icon-btn" onClick={onOpenShop} title="Tienda"><Palette size={17} color="#fbbf24" /></button>
-            <button className="icon-btn" onClick={() => setRulesOpen(true)} title="Reglas"><BookOpen size={17} /></button>
+            <button className="icon-btn" onClick={() => (onOpenGuide ? onOpenGuide('escoba') : setRulesOpen(true))} title="Guía y Reglas"><BookOpen size={17} /></button>
             <button className="icon-btn" onClick={onToggleMute}>{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
             <button className="icon-btn" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
+            {room.phase === 'lobby' && effectiveMyId === room.hostId && Object.keys(room.players).length < (room.maxPlayers || 2) && (
+              <button
+                type="button"
+                className="btn btn-amber"
+                onClick={addBotToOnlineRoom}
+                style={{ padding: '8px 12px', fontSize: '0.84rem' }}
+              >
+                <Bot size={15} /> + Agregar Bot ({Object.keys(room.players).length}/{room.maxPlayers || 2})
+              </button>
+            )}
             <button
               className="btn btn-gold"
               onClick={handleDeal}

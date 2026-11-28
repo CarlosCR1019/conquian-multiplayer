@@ -4,6 +4,9 @@ import {
   ArrowLeft,
   BookOpen,
   Bot,
+  Check,
+  Copy,
+  LogOut,
   Moon,
   Palette,
   RotateCcw,
@@ -17,6 +20,7 @@ import {
 } from 'lucide-react';
 import { playSfx } from '../audio';
 import { PlayingCard } from './PlayingCard';
+import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
 import { DIFFICULTIES, SUIT_META } from '../utils/gameHelpers';
 import {
   chooseBriscaAIMoveMulti,
@@ -28,7 +32,12 @@ import {
 const EXTRA_BOT_NAMES = ['Bot Sofía', 'Bot Mateo', 'Bot Luna'];
 
 export const BriscaGame = ({
+  socket,
+  myId,
   playerName,
+  playerToken,
+  onlineRoom = null,
+  setRoom,
   theme,
   onToggleTheme,
   muted,
@@ -38,22 +47,27 @@ export const BriscaGame = ({
   onRecordGameResult,
   difficulty,
   onSelectDifficulty,
+  roomInput = '',
+  onChangeRoomInput,
   onOpenShop,
+  onOpenGuide,
   onBackToHub,
+  onLeaveRoom,
   equippedBack = 'classic',
   equippedTable = 'emerald',
   addToast
 }) => {
-  const [phase, setPhase] = useState('lobby'); // lobby | playing | finished
+  const [phase, setPhase] = useState('lobby'); // lobby | playing | finished (local only)
   const [botCount, setBotCount] = useState(1);
   const [deck, setDeck] = useState([]);
   const [trumpCard, setTrumpCard] = useState(null);
   const [seats, setSeats] = useState([]);
-  const [trickPlays, setTrickPlays] = useState([]); // [{ actorId, card }]
+  const [trickPlays, setTrickPlays] = useState([]);
   const [turnIdx, setTurnIdx] = useState(0);
   const [statusText, setStatusText] = useState('Pulsa una carta para jugar baza');
   const [rulesOpen, setRulesOpen] = useState(false);
   const [coinFx, setCoinFx] = useState(null);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const timerRef = useRef(null);
   const activeMatchRef = useRef(false);
@@ -64,11 +78,10 @@ export const BriscaGame = ({
     };
   }, []);
 
+  const isOnline = Boolean(onlineRoom && onlineRoom.gameType === 'brisca');
   const selectedDiff = DIFFICULTIES.find(d => d.id === difficulty) || DIFFICULTIES[1];
   const scaledReward = Math.round(selectedDiff.reward * (1 + (botCount - 1) * 0.45));
   const scaledXpWin = Math.round(selectedDiff.xpWin * (1 + (botCount - 1) * 0.25));
-  const trumpSuit = trumpCard?.suit || 'oros';
-  const trumpMeta = SUIT_META[trumpSuit] || SUIT_META.oros;
 
   const showCoinFx = (text) => {
     const id = Date.now() + Math.random();
@@ -76,6 +89,48 @@ export const BriscaGame = ({
     setTimeout(() => setCoinFx((c) => (c?.id === id ? null : c)), 1600);
   };
 
+  /* --- ONLINE ROOM HANDLERS --- */
+  const handleCreateOnlineRoom = ({ maxPlayers = 4, isPublic = true } = {}) => {
+    if (!socket) return;
+    const roomId = 'BR-' + Math.random().toString(36).substring(2, 6).toUpperCase();
+    socket.emit(
+      'createPartyRoom',
+      { gameType: 'brisca', roomId, playerName, maxPlayers, isPublic, difficulty, playerToken },
+      (res) => {
+        if (res?.success) {
+          localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: false }));
+          setRoom?.(res.room);
+          addToast?.(`Sala de Brisca ${roomId} (${maxPlayers}P) creada.`, 'success');
+        } else {
+          addToast?.(res?.error || 'No se pudo crear la sala.', 'error');
+        }
+      }
+    );
+  };
+
+  const handleJoinOnlineRoom = (code) => {
+    if (!socket || !code) return addToast?.('Ingresa un código válido.', 'warning');
+    socket.emit('joinRoom', { roomId: code, playerName, playerToken }, (res) => {
+      if (res?.success) {
+        localStorage.setItem('conquian_active_room', JSON.stringify({ roomId: code, isBotMatch: false }));
+        setRoom?.(res.room);
+        addToast?.(`Te uniste a la sala ${code}.`, 'success');
+      } else {
+        addToast?.(res?.error || 'No se pudo unir a la sala.', 'error');
+      }
+    });
+  };
+
+  const copyOnlineCode = () => {
+    if (!onlineRoom?.id) return;
+    navigator.clipboard?.writeText(onlineRoom.id).then(() => {
+      setCopiedCode(true);
+      addToast?.(`Código ${onlineRoom.id} copiado.`, 'success');
+      setTimeout(() => setCopiedCode(false), 1800);
+    }).catch(() => {});
+  };
+
+  /* --- LOCAL VS BOTS ENGINE --- */
   const finishMatch = (finalSeats) => {
     activeMatchRef.current = false;
     setPhase('finished');
@@ -106,12 +161,7 @@ export const BriscaGame = ({
     if (!activeMatchRef.current) return;
 
     if (nextPlays.length >= nextSeats.length) {
-      concludeTrick({
-        currSeats: nextSeats,
-        completedPlays: nextPlays,
-        currDeck,
-        currTrump
-      });
+      concludeTrick({ currSeats: nextSeats, completedPlays: nextPlays, currDeck, currTrump });
       return;
     }
 
@@ -119,10 +169,11 @@ export const BriscaGame = ({
     setTurnIdx(nextActorIdx);
 
     if (!nextSeat.isBot) {
-      const leadInfo = nextPlays.length > 0
-        ? `Tu turno — Responde a la baza (${nextPlays.length}/${nextSeats.length})`
-        : 'Tu turno — Abre la siguiente baza';
-      setStatusText(leadInfo);
+      setStatusText(
+        nextPlays.length > 0
+          ? `Tu turno — Responde a la baza (${nextPlays.length}/${nextSeats.length})`
+          : 'Tu turno — Abre la siguiente baza'
+      );
       playSfx('turn');
       return;
     }
@@ -141,13 +192,12 @@ export const BriscaGame = ({
       playSfx('play');
       setStatusText(`${nextSeat.name} jugó ${aiCard.value} de ${SUIT_META[aiCard.suit].label}`);
 
-      const followingIdx = (nextActorIdx + 1) % updatedSeats.length;
       stepNextActor({
         nextSeats: updatedSeats,
         nextPlays: updatedPlays,
         currDeck,
         currTrump,
-        nextActorIdx: followingIdx
+        nextActorIdx: (nextActorIdx + 1) % updatedSeats.length
       });
     }, 620);
   };
@@ -170,11 +220,9 @@ export const BriscaGame = ({
 
     timerRef.current = setTimeout(() => {
       if (!activeMatchRef.current) return;
-
       const d = [...currDeck];
       let tCard = currTrump;
       const nextSeats = scoredSeats.map(s => ({ ...s, hand: [...s.hand] }));
-
       const drawOne = () => {
         if (d.length > 0) return d.shift();
         if (tCard) {
@@ -184,8 +232,6 @@ export const BriscaGame = ({
         }
         return null;
       };
-
-      // Clockwise draw starting from trick winner
       for (let offset = 0; offset < nextSeats.length; offset++) {
         const seatIdx = (winnerIdx + offset) % nextSeats.length;
         const drawn = drawOne();
@@ -201,14 +247,7 @@ export const BriscaGame = ({
         finishMatch(nextSeats);
         return;
       }
-
-      stepNextActor({
-        nextSeats,
-        nextPlays: [],
-        currDeck: d,
-        currTrump: tCard,
-        nextActorIdx: winnerIdx
-      });
+      stepNextActor({ nextSeats, nextPlays: [], currDeck: d, currTrump: tCard, nextActorIdx: winnerIdx });
     }, 950);
   };
 
@@ -229,9 +268,7 @@ export const BriscaGame = ({
 
     const totalPlayers = 1 + botCount;
     const fresh = createBriscaDeckForPlayers(totalPlayers);
-    const newSeats = [
-      { id: 'player', name: playerName, isBot: false, hand: fresh.splice(0, 3), points: 0 }
-    ];
+    const newSeats = [{ id: 'player', name: playerName, isBot: false, hand: fresh.splice(0, 3), points: 0 }];
     for (let i = 0; i < botCount; i++) {
       newSeats.push({
         id: `bot_${i + 1}`,
@@ -254,15 +291,25 @@ export const BriscaGame = ({
     playSfx('deal');
   };
 
-  const handlePlayPlayerCard = (card) => {
+  const handlePlayCard = (card) => {
+    if (isOnline) {
+      if (onlineRoom.phase !== 'playing' || onlineRoom.currentTurn !== myId || onlineRoom.winner) return;
+      socket.emit('playBriscaCard', { roomId: onlineRoom.id, cardId: card.id }, (res) => {
+        if (res?.success) playSfx('play');
+        else if (res?.error) {
+          playSfx('error');
+          addToast?.(res.error, 'warning');
+        }
+      });
+      return;
+    }
+
     if (phase !== 'playing' || turnIdx !== 0) return;
     playSfx('play');
-
     const updatedSeats = seats.map((s, idx) =>
       idx === 0 ? { ...s, hand: s.hand.filter(c => c.id !== card.id) } : s
     );
     const updatedPlays = [...trickPlays, { actorId: 'player', card }];
-
     setSeats(updatedSeats);
     setTrickPlays(updatedPlays);
 
@@ -275,23 +322,16 @@ export const BriscaGame = ({
     });
   };
 
+  const openBriscaGuide = () => {
+    if (onOpenGuide) onOpenGuide('brisca');
+    else setRulesOpen(true);
+  };
+
   const BriscaRules = (
     <AnimatePresence>
       {rulesOpen && (
-        <motion.div
-          className="modal-backdrop"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          onClick={() => setRulesOpen(false)}
-        >
-          <motion.div
-            className="modal-card glass rules-modal"
-            initial={{ opacity: 0, scale: 0.92 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.92 }}
-            onClick={(e) => e.stopPropagation()}
-          >
+        <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setRulesOpen(false)}>
+          <motion.div className="modal-card glass rules-modal" initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }} onClick={(e) => e.stopPropagation()}>
             <div className="rules-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <BookOpen size={22} color="#fbbf24" />
@@ -302,11 +342,11 @@ export const BriscaGame = ({
             <div className="rules-grid">
               <div className="rule-card">
                 <h4>1. Puntos de las Cartas (120 en total)</h4>
-                <p><strong>As (1) = 11 pts</strong>, <strong>Tres (3) = 10 pts</strong>, <strong>Rey (12) = 4 pts</strong>, <strong>Caballo (11) = 3 pts</strong>, <strong>Sota (10) = 2 pts</strong>. El resto vale 0.</p>
+                <p><strong>As (1) = 11 pts</strong>, <strong>Tres (3) = 10 pts</strong>, <strong>Rey (12) = 4 pts</strong>, <strong>Caballo (11) = 3 pts</strong>, <strong>Sota (10) = 2 pts</strong>.</p>
               </div>
               <div className="rule-card">
-                <h4>2. El Triunfo y Mesas Multi-Bot</h4>
-                <p>El palo de la <strong>Muestra</strong> vence a cualquier otro palo. Juega mano a mano o contra <strong>2 o 3 Bots</strong> para multiplicar tu premio.</p>
+                <h4>2. El Triunfo y Salas Online</h4>
+                <p>El palo de la <strong>Muestra</strong> vence a cualquier otro palo. Juega contra bots o en <strong>Salas Online (2–4 jugadores)</strong>.</p>
               </div>
             </div>
             <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end' }}>
@@ -318,7 +358,26 @@ export const BriscaGame = ({
     </AnimatePresence>
   );
 
-  if (phase === 'lobby') {
+  if (isOnline && onlineRoom.phase === 'lobby') {
+    return (
+      <div className="app-container" data-theme={theme} data-table={equippedTable}>
+        <OnlineWaitingRoom
+          room={onlineRoom}
+          myId={myId}
+          onCopyCode={copyOnlineCode}
+          copiedCode={copiedCode}
+          onAddBot={() => socket.emit('addBotToRoom', { roomId: onlineRoom.id, difficulty })}
+          onStartMatch={() => socket.emit('startBriscaRoom', { roomId: onlineRoom.id }, (res) => {
+            if (!res?.success && res?.error) addToast?.(res.error, 'warning');
+          })}
+          onLeaveRoom={onLeaveRoom}
+          title="⚔️ Sala Online de Brisca"
+        />
+      </div>
+    );
+  }
+
+  if (!isOnline && phase === 'lobby') {
     return (
       <div className="app-container" data-theme={theme} data-table={equippedTable}>
         {BriscaRules}
@@ -333,20 +392,20 @@ export const BriscaGame = ({
                   <h1 className="lobby-title" style={{ margin: 0, fontSize: '2rem' }}>⚔️ Brisca</h1>
                 </div>
                 <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '6px' }}>
-                  Clásico español de bazas y palo de triunfo (2 a 4 jugadores)
+                  Clásico español de bazas y palo de triunfo (Salas Online y Bots 2–4P)
                 </p>
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <div className="stat-pill coins-pill"><span>🪙</span><strong>{coins}</strong></div>
                 <button className="icon-btn" onClick={onOpenShop}><Palette size={18} color="#fbbf24" /></button>
-                <button className="icon-btn" onClick={() => setRulesOpen(true)}><BookOpen size={18} /></button>
+                <button className="icon-btn" onClick={openBriscaGuide} title="Guía y Reglas"><BookOpen size={18} /></button>
                 <button className="icon-btn" onClick={onToggleMute}>{muted ? <VolumeX size={18} /> : <Volume2 size={18} />}</button>
                 <button className="icon-btn" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
               </div>
             </div>
 
             <div className="section-block">
-              <div className="section-label"><Bot size={15} /> Elige Nivel y Mesa</div>
+              <div className="section-label"><Bot size={15} /> Partida Rápida vs Bots</div>
               <div className="difficulty-grid">
                 {DIFFICULTIES.map((diff) => {
                   const active = difficulty === diff.id;
@@ -399,22 +458,59 @@ export const BriscaGame = ({
 
               <button className="btn btn-emerald" style={{ width: '100%', justifyContent: 'center', marginTop: '12px' }} onClick={startMatch}>
                 <Swords size={18} />
-                Jugar Brisca ({1 + botCount}P) · Apuesta 🪙 {selectedDiff.stake} · Premio 🪙 {scaledReward}
+                Jugar Brisca vs Bots ({1 + botCount}P) · Apuesta 🪙 {selectedDiff.stake} · Premio 🪙 {scaledReward}
               </button>
             </div>
+
+            {socket && (
+              <div className="section-block">
+                <OnlineRoomsPanel
+                  socket={socket}
+                  gameType="brisca"
+                  maxPlayersOptions={[2, 3, 4]}
+                  defaultMaxPlayers={4}
+                  onCreateOnlineRoom={handleCreateOnlineRoom}
+                  onJoinOnlineRoom={handleJoinOnlineRoom}
+                  roomInput={roomInput}
+                  onChangeRoomInput={onChangeRoomInput}
+                />
+              </div>
+            )}
           </motion.div>
         </div>
       </div>
     );
   }
 
-  const playerSeat = seats[0] || { id: 'player', name: playerName, hand: [], points: 0 };
-  const botSeats = seats.slice(1);
-  const sortedStandings = [...seats].sort((a, b) => b.points - a.points);
+  // Unified Table Data (Online OR Local)
+  const displaySeats = isOnline ? Object.values(onlineRoom.players || {}) : seats;
+  const selfSeat = isOnline
+    ? (onlineRoom.players?.[myId] || { id: myId, name: playerName, hand: [], points: 0 })
+    : (seats[0] || { id: 'player', name: playerName, hand: [], points: 0 });
+  const oppSeats = isOnline
+    ? displaySeats.filter(s => s.id !== myId)
+    : seats.slice(1);
+  const displayDeckCount = isOnline ? (onlineRoom.deckCount ?? 0) : deck.length;
+  const displayTrumpCard = isOnline ? onlineRoom.trumpCard : trumpCard;
+  const displayTrumpSuit = isOnline ? (onlineRoom.trumpSuit || 'oros') : (trumpCard?.suit || 'oros');
+  const displayTrumpMeta = SUIT_META[displayTrumpSuit] || SUIT_META.oros;
+  const displayTrickPlays = isOnline ? (onlineRoom.trickPlays || []) : trickPlays;
+  const isMyTurn = isOnline
+    ? (onlineRoom.phase === 'playing' && !onlineRoom.winner && onlineRoom.currentTurn === myId)
+    : (phase === 'playing' && turnIdx === 0);
+  const displayFinished = isOnline ? Boolean(onlineRoom.winner) : phase === 'finished';
+  const displayStatus = isOnline ? (onlineRoom.lastAction?.text || `Triunfo: ${displayTrumpMeta.label}`) : statusText;
+
+  const sortedStandings = [...displaySeats].sort((a, b) => (b.points || 0) - (a.points || 0));
   const topPts = sortedStandings[0]?.points ?? 0;
-  const topWinners = sortedStandings.filter(s => s.points === topPts);
-  const isWin = topWinners.length === 1 && topWinners[0].id === 'player';
-  const isDraw = topWinners.length > 1 && topWinners.some(s => s.id === 'player');
+  const topWinners = sortedStandings.filter(s => (s.points || 0) === topPts);
+  const myIdKey = isOnline ? myId : 'player';
+  const isWin = isOnline
+    ? onlineRoom.winner === myId
+    : (topWinners.length === 1 && topWinners[0]?.id === 'player');
+  const isDraw = isOnline
+    ? onlineRoom.winner === 'empate'
+    : (topWinners.length > 1 && topWinners.some(s => s.id === 'player'));
 
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
@@ -422,19 +518,31 @@ export const BriscaGame = ({
       <div className="game-table">
         <header className="top-bar glass" style={{ borderRadius: 0 }}>
           <div className="top-bar-left">
-            <button
-              className="btn btn-ghost"
-              style={{ padding: '7px 12px' }}
-              onClick={() => {
-                if (timerRef.current) clearTimeout(timerRef.current);
-                activeMatchRef.current = false;
-                setPhase('lobby');
-              }}
-            >
-              <ArrowLeft size={16} /> <span className="hide-xs">Salir</span>
-            </button>
+            {isOnline ? (
+              <button className="btn btn-danger-soft" style={{ padding: '7px 12px' }} onClick={onLeaveRoom}>
+                <LogOut size={16} /> <span className="hide-xs">Salir</span>
+              </button>
+            ) : (
+              <button
+                className="btn btn-ghost"
+                style={{ padding: '7px 12px' }}
+                onClick={() => {
+                  if (timerRef.current) clearTimeout(timerRef.current);
+                  activeMatchRef.current = false;
+                  setPhase('lobby');
+                }}
+              >
+                <ArrowLeft size={16} /> <span className="hide-xs">Salir</span>
+              </button>
+            )}
+            {isOnline && (
+              <button className="room-code-pill" onClick={copyOnlineCode}>
+                <span>Sala: <strong>{onlineRoom.id}</strong></span>
+                {copiedCode ? <Check size={14} color="#10b981" /> : <Copy size={14} />}
+              </button>
+            )}
             <strong style={{ color: 'var(--gold)' }}>
-              ⚔️ Brisca • {selectedDiff.label}{botCount > 1 ? ` · ${1 + botCount}P` : ''}
+              ⚔️ Brisca{isOnline ? ` Online · ${displaySeats.length}P` : ` • ${selectedDiff.label}`}
             </strong>
             <div className="coin-counter-wrap">
               <div className="stat-pill coins-pill"><span>🪙</span><strong>{coins}</strong></div>
@@ -449,21 +557,21 @@ export const BriscaGame = ({
           </div>
 
           <div className="top-bar-right">
-            <span className="count-chip score-chip">Triunfo: {trumpMeta.label}</span>
+            <span className="count-chip score-chip">Triunfo: {displayTrumpMeta.label}</span>
             <button className="icon-btn" onClick={onOpenShop}><Palette size={17} color="#fbbf24" /></button>
-            <button className="icon-btn" onClick={() => setRulesOpen(true)}><BookOpen size={17} /></button>
+            <button className="icon-btn" onClick={openBriscaGuide}><BookOpen size={17} /></button>
             <button className="icon-btn" onClick={onToggleMute}>{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
             <button className="icon-btn" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
           </div>
         </header>
 
         <div className="action-banner-slot">
-          <div className="action-banner">{statusText}</div>
+          <div className="action-banner">{displayStatus}</div>
         </div>
 
         {/* GAME OVER MODAL */}
         <AnimatePresence>
-          {phase === 'finished' && (
+          {displayFinished && (
             <motion.div className="modal-backdrop gameover-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
               <motion.div className="modal-card glass gameover-card" initial={{ scale: 0.9 }} animate={{ scale: 1 }}>
                 <div className="gameover-badge"><Trophy size={40} color={isWin ? '#fbbf24' : '#94a3b8'} /></div>
@@ -473,9 +581,9 @@ export const BriscaGame = ({
 
                 <div className="standings-list">
                   {sortedStandings.map((s, idx) => (
-                    <div key={s.id} className={`standing-row ${s.id === 'player' ? 'me' : ''}`}>
-                      <span>#{idx + 1} {s.id === 'player' ? '🙋 ' : '🤖 '}{s.name}</span>
-                      <strong>{s.points} pts</strong>
+                    <div key={s.id} className={`standing-row ${s.id === myIdKey ? 'me' : ''}`}>
+                      <span>#{idx + 1} {s.id === myIdKey ? '🙋 ' : s.isBot ? '🤖 ' : '👤 '}{s.name}</span>
+                      <strong>{s.points || 0} pts</strong>
                     </div>
                   ))}
                 </div>
@@ -484,46 +592,65 @@ export const BriscaGame = ({
                   <div className="reward-box">
                     <span className="reward-label">Monedas</span>
                     <strong style={{ color: isWin ? '#fbbf24' : isDraw ? '#eab308' : '#f87171' }}>
-                      🪙 {isWin ? `+${scaledReward}` : isDraw ? `+${selectedDiff.stake}` : `-${selectedDiff.stake}`}
+                      🪙 {isOnline
+                        ? (isWin ? `+${onlineRoom.reward}` : isDraw ? `+${onlineRoom.stake}` : '0')
+                        : (isWin ? `+${scaledReward}` : isDraw ? `+${selectedDiff.stake}` : `-${selectedDiff.stake}`)}
                     </strong>
                   </div>
                   <div className="reward-box">
                     <span className="reward-label">Experiencia</span>
-                    <strong style={{ color: '#60a5fa' }}>✨ +{isWin ? scaledXpWin : selectedDiff.xpLoss} XP</strong>
+                    <strong style={{ color: '#60a5fa' }}>
+                      ✨ +{isOnline ? (isWin ? onlineRoom.xpWin : onlineRoom.xpLoss) : (isWin ? scaledXpWin : selectedDiff.xpLoss)} XP
+                    </strong>
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '20px' }}>
-                  <button className="btn btn-gold" onClick={startMatch}><RotateCcw size={16} /> Jugar de Nuevo</button>
-                  <button className="btn btn-ghost" onClick={() => setPhase('lobby')}>Volver</button>
+                  {isOnline ? (
+                    <>
+                      {myId === onlineRoom.hostId && (
+                        <button className="btn btn-gold" onClick={() => socket.emit('startBriscaRoom', { roomId: onlineRoom.id })}>
+                          <RotateCcw size={16} /> Revancha
+                        </button>
+                      )}
+                      <button className="btn btn-ghost" onClick={onLeaveRoom}>Salir de Sala</button>
+                    </>
+                  ) : (
+                    <>
+                      <button className="btn btn-gold" onClick={startMatch}><RotateCcw size={16} /> Jugar de Nuevo</button>
+                      <button className="btn btn-ghost" onClick={() => setPhase('lobby')}>Volver</button>
+                    </>
+                  )}
                 </div>
               </motion.div>
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* AI OPPONENTS */}
+        {/* OPPONENTS */}
         <section className="opponent-area">
-          <div className={`opponents-grid opponents-count-${botSeats.length}`}>
-            {botSeats.map((bot, bIdx) => {
-              const isTurn = turnIdx === bIdx + 1;
+          <div className={`opponents-grid opponents-count-${Math.min(3, Math.max(1, oppSeats.length))}`}>
+            {oppSeats.map((opp, idx) => {
+              const isTurn = isOnline
+                ? (onlineRoom.currentTurn === opp.id && !onlineRoom.winner)
+                : (turnIdx === idx + 1);
               return (
-                <div key={bot.id} className={`opponent-card glass ${isTurn ? 'turn-active' : ''}`}>
+                <div key={opp.id} className={`opponent-card glass ${isTurn ? 'turn-active' : ''}`}>
                   <div className="opponent-card-top">
                     <div className="opponent-badge">
-                      <Bot size={16} color="#fbbf24" />
-                      <strong>{bot.name}</strong>
-                      <span className="count-chip score-chip">{bot.points} pts</span>
+                      {opp.isBot ? <Bot size={16} color="#fbbf24" /> : <span className="opp-dot" />}
+                      <strong>{opp.name}</strong>
+                      <span className="count-chip score-chip">{opp.points || 0} pts</span>
                     </div>
                   </div>
                   <div className="opponent-fan">
-                    {bot.hand.map((c, i) => (
+                    {(opp.hand || []).map((c, i) => (
                       <PlayingCard
-                        key={c.id}
+                        key={c.id || i}
                         card={c}
-                        faceDown={true}
+                        faceDown={!displayFinished}
                         cardBack={equippedBack}
-                        compact={botSeats.length === 1}
-                        mini={botSeats.length > 1}
+                        compact={oppSeats.length === 1}
+                        mini={oppSeats.length > 1}
                         style={{ marginLeft: i === 0 ? 0 : '-24px' }}
                       />
                     ))}
@@ -539,41 +666,41 @@ export const BriscaGame = ({
           <div className="deck-discard-panel glass">
             <div className="pile-column">
               <div className="pile-slot">
-                {deck.length > 0 ? (
+                {displayDeckCount > 0 ? (
                   <PlayingCard card={{ id: 'brisca-deck', hidden: true }} faceDown={true} cardBack={equippedBack} />
                 ) : (
                   <span className="empty-pile-label">Mazo vacío</span>
                 )}
               </div>
-              <span className="pile-caption">Mazo ({deck.length})</span>
+              <span className="pile-caption">Mazo ({displayDeckCount})</span>
             </div>
             <div className="pile-column">
               <div className="pile-slot">
-                {trumpCard ? (
-                  <PlayingCard card={trumpCard} rotation={10} />
+                {displayTrumpCard ? (
+                  <PlayingCard card={displayTrumpCard} rotation={10} />
                 ) : (
-                  <span className="empty-pile-label">Triunfo: {trumpMeta.label}</span>
+                  <span className="empty-pile-label">Triunfo: {displayTrumpMeta.label}</span>
                 )}
               </div>
-              <span className="pile-caption">Muestra ({trumpMeta.label})</span>
+              <span className="pile-caption">Muestra ({displayTrumpMeta.label})</span>
             </div>
           </div>
 
           <div className="melds-area glass" style={{ justifyContent: 'center', alignItems: 'center' }}>
             <div className="melds-header" style={{ width: '100%' }}>
-              <span>Baza en Curso ({trickPlays.length}/{seats.length})</span>
-              <span className="count-chip selected-chip">Tus puntos: {playerSeat.points} / 120</span>
+              <span>Baza en Curso ({displayTrickPlays.length}/{displaySeats.length})</span>
+              <span className="count-chip selected-chip">Tus puntos: {selfSeat.points || 0} / 120</span>
             </div>
             <div className="siete-cards-row" style={{ minHeight: '150px' }}>
-              {trickPlays.length === 0 ? (
+              {displayTrickPlays.length === 0 ? (
                 <div className="siete-placeholder">Juega una carta de tu mano para iniciar la baza</div>
               ) : (
-                trickPlays.map((play) => {
-                  const actor = seats.find(s => s.id === play.actorId);
+                displayTrickPlays.map((play) => {
+                  const actor = displaySeats.find(s => s.id === play.actorId);
                   return (
                     <div key={play.card.id} className="escoba-card-wrap">
-                      <PlayingCard card={play.card} compact={seats.length > 2} />
-                      <span className="escoba-val-pill">{actor?.id === 'player' ? 'Tú' : actor?.name}</span>
+                      <PlayingCard card={play.card} compact={displaySeats.length > 2} />
+                      <span className="escoba-val-pill">{actor?.id === myIdKey ? 'Tú' : actor?.name}</span>
                     </div>
                   );
                 })
@@ -583,23 +710,23 @@ export const BriscaGame = ({
         </main>
 
         {/* PLAYER HAND */}
-        <section className={`player-area glass ${turnIdx === 0 ? 'my-turn-glow' : ''}`}>
+        <section className={`player-area glass ${isMyTurn ? 'my-turn-glow' : ''}`}>
           <div className="player-area-header">
             <h3 style={{ margin: 0, fontSize: '1.05rem' }}>
-              Tu Mano ({playerName}) — {turnIdx === 0 ? 'Tu turno' : 'Esperando baza'}
+              Tu Mano ({selfSeat.name}) — {isMyTurn ? 'Tu turno' : 'Esperando baza'}
             </h3>
-            <span className="count-chip score-chip">{playerSeat.points} pts</span>
+            <span className="count-chip score-chip">{selfSeat.points || 0} pts</span>
           </div>
           <div className="hand-container">
-            {playerSeat.hand.map((card, i) => {
+            {(selfSeat.hand || []).map((card, i) => {
               const pts = getBriscaPoints(card);
               return (
                 <div key={card.id} className="escoba-card-wrap" style={{ marginLeft: i === 0 ? 0 : '-10px' }}>
                   <PlayingCard
                     card={card}
                     dealIndex={i}
-                    disabled={turnIdx !== 0}
-                    onClick={() => handlePlayPlayerCard(card)}
+                    disabled={!isMyTurn}
+                    onClick={() => handlePlayCard(card)}
                   />
                   {pts > 0 && <span className="escoba-val-pill">+{pts} pts</span>}
                 </div>

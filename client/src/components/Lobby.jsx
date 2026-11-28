@@ -9,8 +9,6 @@ import {
   LogIn,
   Moon,
   Palette,
-  Plus,
-  Shield,
   Sparkles,
   Star,
   Sun,
@@ -18,9 +16,11 @@ import {
   Volume2,
   VolumeX
 } from 'lucide-react';
+import { OnlineRoomsPanel } from './OnlineRoomsPanel';
 import { DIFFICULTIES, GAME_MODES, getPlayerProgress } from '../utils/gameHelpers';
 
 export const Lobby = ({
+  socket,
   playerName,
   onSaveName,
   theme,
@@ -234,7 +234,7 @@ export const Lobby = ({
           {/* Game Mode Switcher */}
           <div className="section-block">
             <div className="section-label">
-              <Shield size={15} /> Modo de Reglas
+              ⚖️ Modo de Reglas
             </div>
             <div className="mode-grid">
               {GAME_MODES.map((m) => {
@@ -329,26 +329,18 @@ export const Lobby = ({
             </button>
           </div>
 
-          {/* Multiplayer Section */}
-          <div className="multiplayer-row">
-            <button className="btn" onClick={onCreateRoom} style={{ flex: 1, justifyContent: 'center' }}>
-              <Plus size={18} /> Crear Sala Multijugador
-            </button>
-
-            <div className="join-inline">
-              <input
-                type="text"
-                className="input-field"
-                placeholder="Código (ej. A4K9)"
-                value={roomInput}
-                onChange={(e) => onChangeRoomInput(e.target.value.toUpperCase())}
-                onKeyDown={(e) => e.key === 'Enter' && onJoinRoom()}
-                maxLength={10}
-              />
-              <button className="btn btn-gold" onClick={onJoinRoom}>
-                <LogIn size={18} /> Unirse
-              </button>
-            </div>
+          {/* Multiplayer Online Rooms */}
+          <div className="section-block">
+            <OnlineRoomsPanel
+              socket={socket}
+              gameType="conquian"
+              maxPlayersOptions={[2, 3, 4]}
+              defaultMaxPlayers={2}
+              onCreateOnlineRoom={onCreateRoom}
+              onJoinOnlineRoom={onJoinRoom}
+              roomInput={roomInput}
+              onChangeRoomInput={onChangeRoomInput}
+            />
           </div>
         </motion.div>
       </div>

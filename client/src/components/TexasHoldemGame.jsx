@@ -4,7 +4,10 @@ import {
   ArrowLeft,
   BookOpen,
   Bot,
+  Check,
   Coins,
+  Copy,
+  LogOut,
   Moon,
   Palette,
   RotateCcw,
@@ -18,6 +21,7 @@ import {
 } from 'lucide-react';
 import { playSfx } from '../audio';
 import { EnglishCard } from './EnglishCard';
+import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
 import { DIFFICULTIES } from '../utils/gameHelpers';
 import {
   createEnglishDeck,
@@ -41,7 +45,12 @@ const findNextSeatIdx = (seatsList, fromIdx, predicate) => {
 };
 
 export const TexasHoldemGame = ({
+  socket,
+  myId,
   playerName,
+  playerToken,
+  onlineRoom = null,
+  setRoom,
   theme,
   onToggleTheme,
   muted,
@@ -51,15 +60,19 @@ export const TexasHoldemGame = ({
   onRecordGameResult,
   difficulty,
   onSelectDifficulty,
+  roomInput = '',
+  onChangeRoomInput,
   onOpenShop,
+  onOpenGuide,
   onBackToHub,
+  onLeaveRoom,
   equippedBack = 'classic',
   equippedTable = 'emerald',
   addToast
 }) => {
   const [phase, setPhase] = useState('lobby'); // lobby | betting | showdown | matchOver
   const [botCount, setBotCount] = useState(3);
-  const [street, setStreet] = useState('preflop'); // preflop | flop | turn | river
+  const [street, setStreet] = useState('preflop');
   const [deck, setDeck] = useState([]);
   const [seats, setSeats] = useState([]);
   const [community, setCommunity] = useState([]);
@@ -72,6 +85,7 @@ export const TexasHoldemGame = ({
   const [statusText, setStatusText] = useState('');
   const [handResult, setHandResult] = useState(null);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const timerRef = useRef(null);
   const activeSessionRef = useRef(false);
@@ -82,17 +96,56 @@ export const TexasHoldemGame = ({
     };
   }, []);
 
+  const isOnline = Boolean(onlineRoom && onlineRoom.gameType === 'poker');
   const selectedDiff = DIFFICULTIES.find(d => d.id === difficulty) || DIFFICULTIES[1];
   const scaledReward = Math.round(selectedDiff.reward * (1 + (botCount - 1) * 0.45));
   const scaledXpWin = Math.round(selectedDiff.xpWin * (1 + (botCount - 1) * 0.25));
 
-  const playerSeat = seats[0] || { hand: [], stack: STARTING_STACK, bet: 0, folded: false, allIn: false, eliminated: false };
-  const myBestHand = evaluateBestPokerHand([...(playerSeat.hand || []), ...community]);
+  /* --- ONLINE ROOM HANDLERS --- */
+  const handleCreateOnlineRoom = ({ maxPlayers = 6, isPublic = true } = {}) => {
+    if (!socket) return;
+    const roomId = 'PK-' + Math.random().toString(36).substring(2, 6).toUpperCase();
+    socket.emit(
+      'createPartyRoom',
+      { gameType: 'poker', roomId, playerName, maxPlayers, isPublic, difficulty, playerToken },
+      (res) => {
+        if (res?.success) {
+          localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: false }));
+          setRoom?.(res.room);
+          addToast?.(`Sala de Póker ${roomId} (${maxPlayers}P) creada.`, 'success');
+        } else {
+          addToast?.(res?.error || 'No se pudo crear la sala.', 'error');
+        }
+      }
+    );
+  };
 
+  const handleJoinOnlineRoom = (code) => {
+    if (!socket || !code) return addToast?.('Ingresa un código válido.', 'warning');
+    socket.emit('joinRoom', { roomId: code, playerName, playerToken }, (res) => {
+      if (res?.success) {
+        localStorage.setItem('conquian_active_room', JSON.stringify({ roomId: code, isBotMatch: false }));
+        setRoom?.(res.room);
+        addToast?.(`Te uniste a la sala ${code}.`, 'success');
+      } else {
+        addToast?.(res?.error || 'No se pudo unir a la sala.', 'error');
+      }
+    });
+  };
+
+  const copyOnlineCode = () => {
+    if (!onlineRoom?.id) return;
+    navigator.clipboard?.writeText(onlineRoom.id).then(() => {
+      setCopiedCode(true);
+      addToast?.(`Código ${onlineRoom.id} copiado.`, 'success');
+      setTimeout(() => setCopiedCode(false), 1800);
+    }).catch(() => {});
+  };
+
+  /* --- LOCAL ENGINE --- */
   const finishMatchCheck = (updatedSeats) => {
     const humanLost = (updatedSeats[0]?.stack ?? 0) <= 0;
     const survivors = updatedSeats.filter(s => s.stack > 0);
-
     if (humanLost || (survivors.length === 1 && survivors[0].id === 'player')) {
       const wonMatch = !humanLost && survivors.length === 1;
       activeSessionRef.current = false;
@@ -139,11 +192,7 @@ export const TexasHoldemGame = ({
           if (rem > 0) rem -= 1;
         }
       }
-
-      const winnerNames = sd.winnerIds
-        .map(id => nextSeats.find(s => s.id === id)?.name)
-        .filter(Boolean)
-        .join(' y ');
+      const winnerNames = sd.winnerIds.map(id => nextSeats.find(s => s.id === id)?.name).filter(Boolean).join(' y ');
       summary = {
         winnerIds: sd.winnerIds,
         title: sd.winnerIds.length > 1
@@ -163,7 +212,6 @@ export const TexasHoldemGame = ({
 
   const advanceStreetState = ({ currSeats, currDeck, currComm, currPot, currStreet, currDealerIdx }) => {
     if (!activeSessionRef.current) return;
-
     if (currStreet === 'river') {
       resolveShowdownState({ currSeats, currComm, currPot });
       return;
@@ -172,7 +220,6 @@ export const TexasHoldemGame = ({
     const d = [...currDeck];
     let nextComm = [...currComm];
     let nextStreet = 'flop';
-
     if (currStreet === 'preflop') {
       nextComm = [d.shift(), d.shift(), d.shift()];
       nextStreet = 'flop';
@@ -198,14 +245,7 @@ export const TexasHoldemGame = ({
       setTurnIdx(-1);
       setStatusText(`All-In en mesa: revelando ${nextStreet.toUpperCase()}...`);
       timerRef.current = setTimeout(() => {
-        advanceStreetState({
-          currSeats: resetSeats,
-          currDeck: d,
-          currComm: nextComm,
-          currPot,
-          currStreet: nextStreet,
-          currDealerIdx
-        });
+        advanceStreetState({ currSeats: resetSeats, currDeck: d, currComm: nextComm, currPot, currStreet: nextStreet, currDealerIdx });
       }, 900);
       return;
     }
@@ -225,17 +265,7 @@ export const TexasHoldemGame = ({
   };
 
   const applySeatDecision = ({
-    currSeats,
-    currDeck,
-    currComm,
-    currPot,
-    currBet,
-    currStreet,
-    currActed,
-    actorIdx,
-    action,
-    raiseExtra = 20,
-    currDealerIdx
+    currSeats, currDeck, currComm, currPot, currBet, currStreet, currActed, actorIdx, action, raiseExtra = 20, currDealerIdx
   }) => {
     const seat = currSeats[actorIdx];
     const toCall = Math.max(0, currBet - seat.bet);
@@ -245,9 +275,7 @@ export const TexasHoldemGame = ({
 
     const updatedSeats = currSeats.map((s, idx) => {
       if (idx !== actorIdx) return s;
-      if (action === 'fold' && toCall > 0) {
-        return { ...s, folded: true, lastAction: 'Retirado' };
-      }
+      if (action === 'fold' && toCall > 0) return { ...s, folded: true, lastAction: 'Retirado' };
       if (action === 'raise' && s.stack > toCall) {
         const pay = Math.min(s.stack, toCall + Math.max(20, raiseExtra));
         const newStack = s.stack - pay;
@@ -259,26 +287,16 @@ export const TexasHoldemGame = ({
         } else if (!nextActed.includes(s.id)) {
           nextActed.push(s.id);
         }
-        return {
-          ...s,
-          stack: newStack,
-          bet: newBet,
-          allIn: newStack === 0,
-          lastAction: newStack === 0 ? 'All-In' : `Subió $${newBet}`
-        };
+        return { ...s, stack: newStack, bet: newBet, allIn: newStack === 0, lastAction: newStack === 0 ? 'All-In' : `Subió $${newBet}` };
       }
 
-      // check or call
       const pay = Math.min(s.stack, toCall);
       const newStack = s.stack - pay;
       const newBet = s.bet + pay;
       nextPot += pay;
       if (!nextActed.includes(s.id)) nextActed.push(s.id);
       return {
-        ...s,
-        stack: newStack,
-        bet: newBet,
-        allIn: newStack === 0,
+        ...s, stack: newStack, bet: newBet, allIn: newStack === 0,
         lastAction: newStack === 0 && pay > 0 ? 'All-In' : pay > 0 ? `Igualó $${newBet}` : 'Pasó'
       };
     });
@@ -293,12 +311,7 @@ export const TexasHoldemGame = ({
 
     const remainingInHand = updatedSeats.filter(s => !s.eliminated && !s.folded);
     if (remainingInHand.length === 1) {
-      resolveShowdownState({
-        currSeats: updatedSeats,
-        currComm,
-        currPot: nextPot,
-        soloWinnerId: remainingInHand[0].id
-      });
+      resolveShowdownState({ currSeats: updatedSeats, currComm, currPot: nextPot, soloWinnerId: remainingInHand[0].id });
       return;
     }
 
@@ -309,41 +322,18 @@ export const TexasHoldemGame = ({
       eligibleActors.every(s => s.bet === nextBet && nextActed.includes(s.id));
 
     if (streetClosed) {
-      advanceStreetState({
-        currSeats: updatedSeats,
-        currDeck,
-        currComm,
-        currPot: nextPot,
-        currStreet,
-        currDealerIdx
-      });
+      advanceStreetState({ currSeats: updatedSeats, currDeck, currComm, currPot: nextPot, currStreet, currDealerIdx });
       return;
     }
 
     const nextIdx = findNextSeatIdx(updatedSeats, actorIdx, s => !s.eliminated && !s.folded && !s.allIn);
     promptSeatTurn({
-      currSeats: updatedSeats,
-      currDeck,
-      currComm,
-      currPot: nextPot,
-      currBet: nextBet,
-      currStreet,
-      currActed: nextActed,
-      actorIdx: nextIdx,
-      currDealerIdx
+      currSeats: updatedSeats, currDeck, currComm, currPot: nextPot, currBet: nextBet, currStreet, currActed: nextActed, actorIdx: nextIdx, currDealerIdx
     });
   };
 
   const promptSeatTurn = ({
-    currSeats,
-    currDeck,
-    currComm,
-    currPot,
-    currBet,
-    currStreet,
-    currActed,
-    actorIdx,
-    currDealerIdx
+    currSeats, currDeck, currComm, currPot, currBet, currStreet, currActed, actorIdx, currDealerIdx
   }) => {
     if (!activeSessionRef.current || actorIdx === -1) return;
     const actor = currSeats[actorIdx];
@@ -364,37 +354,17 @@ export const TexasHoldemGame = ({
       if (!activeSessionRef.current) return;
       const toCall = Math.max(0, currBet - actor.bet);
       const move = decideHoldemAIMove({
-        aiCards: actor.hand,
-        community: currComm,
-        pot: currPot,
-        toCall,
-        aiStack: actor.stack,
-        difficulty: selectedDiff.id
+        aiCards: actor.hand, community: currComm, pot: currPot, toCall, aiStack: actor.stack, difficulty: selectedDiff.id
       });
-
-      const raiseDiff = move.action === 'raise'
-        ? Math.max(20, (move.amount || toCall + 20) - toCall)
-        : 0;
-
+      const raiseDiff = move.action === 'raise' ? Math.max(20, (move.amount || toCall + 20) - toCall) : 0;
       applySeatDecision({
-        currSeats,
-        currDeck,
-        currComm,
-        currPot,
-        currBet,
-        currStreet,
-        currActed,
-        actorIdx,
-        action: move.action,
-        raiseExtra: raiseDiff,
-        currDealerIdx
+        currSeats, currDeck, currComm, currPot, currBet, currStreet, currActed, actorIdx, action: move.action, raiseExtra: raiseDiff, currDealerIdx
       });
     }, 520);
   };
 
   const dealNewHand = (baseSeats, nextDealerPos) => {
     if (timerRef.current) clearTimeout(timerRef.current);
-
     const alive = baseSeats.filter(s => s.stack > 0);
     if (baseSeats[0]?.stack <= 0 || alive.length < 2) {
       finishMatchCheck(baseSeats);
@@ -402,7 +372,7 @@ export const TexasHoldemGame = ({
     }
 
     const d = createEnglishDeck();
-    let freshSeats = baseSeats.map(s => ({
+    const freshSeats = baseSeats.map(s => ({
       ...s,
       eliminated: s.stack <= 0,
       folded: s.stack <= 0,
@@ -447,25 +417,10 @@ export const TexasHoldemGame = ({
 
     const firstActor = findNextSeatIdx(freshSeats, bbIdx, s => !s.eliminated && !s.allIn);
     if (firstActor === -1) {
-      advanceStreetState({
-        currSeats: freshSeats,
-        currDeck: d,
-        currComm: [],
-        currPot: initPot,
-        currStreet: 'preflop',
-        currDealerIdx: dIdx
-      });
+      advanceStreetState({ currSeats: freshSeats, currDeck: d, currComm: [], currPot: initPot, currStreet: 'preflop', currDealerIdx: dIdx });
     } else {
       promptSeatTurn({
-        currSeats: freshSeats,
-        currDeck: d,
-        currComm: [],
-        currPot: initPot,
-        currBet: maxBet,
-        currStreet: 'preflop',
-        currActed: [],
-        actorIdx: firstActor,
-        currDealerIdx: dIdx
+        currSeats: freshSeats, currDeck: d, currComm: [], currPot: initPot, currBet: maxBet, currStreet: 'preflop', currActed: [], actorIdx: firstActor, currDealerIdx: dIdx
       });
     }
   };
@@ -491,12 +446,7 @@ export const TexasHoldemGame = ({
         name: i === 0 ? selectedDiff.botName : EXTRA_BOTS[i - 1],
         isBot: true,
         stack: STARTING_STACK,
-        hand: [],
-        bet: 0,
-        folded: false,
-        allIn: false,
-        eliminated: false,
-        lastAction: ''
+        hand: [], bet: 0, folded: false, allIn: false, eliminated: false, lastAction: ''
       });
     }
 
@@ -504,56 +454,9 @@ export const TexasHoldemGame = ({
     dealNewHand(initSeats, 0);
   };
 
-  const toCall = Math.max(0, currentBet - (playerSeat.bet || 0));
-  const isHumanTurn = phase === 'betting' && turnIdx === 0 && !playerSeat.folded && !playerSeat.allIn;
-
-  const handleCheckOrCall = () => {
-    if (!isHumanTurn) return;
-    applySeatDecision({
-      currSeats: seats,
-      currDeck: deck,
-      currComm: community,
-      currPot: pot,
-      currBet: currentBet,
-      currStreet: street,
-      currActed: actedIds,
-      actorIdx: 0,
-      action: 'call',
-      currDealerIdx: dealerIdx
-    });
-  };
-
-  const handleRaise = (customExtra) => {
-    if (!isHumanTurn || playerSeat.stack <= toCall) return;
-    applySeatDecision({
-      currSeats: seats,
-      currDeck: deck,
-      currComm: community,
-      currPot: pot,
-      currBet: currentBet,
-      currStreet: street,
-      currActed: actedIds,
-      actorIdx: 0,
-      action: 'raise',
-      raiseExtra: customExtra ?? raiseAmt,
-      currDealerIdx: dealerIdx
-    });
-  };
-
-  const handleFold = () => {
-    if (!isHumanTurn) return;
-    applySeatDecision({
-      currSeats: seats,
-      currDeck: deck,
-      currComm: community,
-      currPot: pot,
-      currBet: currentBet,
-      currStreet: street,
-      currActed: actedIds,
-      actorIdx: 0,
-      action: 'fold',
-      currDealerIdx: dealerIdx
-    });
+  const openPokerGuide = () => {
+    if (onOpenGuide) onOpenGuide('poker');
+    else setRulesOpen(true);
   };
 
   const HoldemRules = (
@@ -571,11 +474,11 @@ export const TexasHoldemGame = ({
             <div className="rules-grid">
               <div className="rule-card">
                 <h4>Cómo se Juega</h4>
-                <p>Cada jugador recibe <strong>2 cartas privadas</strong> y comparte <strong>5 comunitarias</strong> (Flop, Turn y River). Arma la mejor mano de 5 cartas.</p>
+                <p>Cada jugador recibe <strong>2 cartas privadas</strong> y comparte <strong>5 comunitarias</strong>. Arma la mejor mano de 5 cartas.</p>
               </div>
               <div className="rule-card">
-                <h4>Mesa Multi-Bot (2 a 6 Jugadores)</h4>
-                <p>Todos arrancan con <strong>$500 fichas</strong>. Elimina a todos los bots de la mesa para ganar el premio mayor escalado en 🪙.</p>
+                <h4>Salas hasta 6 Jugadores</h4>
+                <p>Empiezan con <strong>$500 fichas</strong>. Elimina a la mesa o sé el último en pie.</p>
               </div>
             </div>
             <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end' }}>
@@ -587,7 +490,26 @@ export const TexasHoldemGame = ({
     </AnimatePresence>
   );
 
-  if (phase === 'lobby') {
+  if (isOnline && onlineRoom.phase === 'lobby') {
+    return (
+      <div className="app-container" data-theme={theme} data-table={equippedTable}>
+        <OnlineWaitingRoom
+          room={onlineRoom}
+          myId={myId}
+          onCopyCode={copyOnlineCode}
+          copiedCode={copiedCode}
+          onAddBot={() => socket.emit('addBotToRoom', { roomId: onlineRoom.id, difficulty })}
+          onStartMatch={() => socket.emit('startPokerRoom', { roomId: onlineRoom.id }, (res) => {
+            if (!res?.success && res?.error) addToast?.(res.error, 'warning');
+          })}
+          onLeaveRoom={onLeaveRoom}
+          title="🤠 Sala Online de Texas Hold’em"
+        />
+      </div>
+    );
+  }
+
+  if (!isOnline && phase === 'lobby') {
     return (
       <div className="app-container" data-theme={theme} data-table={equippedTable}>
         {HoldemRules}
@@ -602,20 +524,20 @@ export const TexasHoldemGame = ({
                   <h1 className="lobby-title" style={{ margin: 0, fontSize: '2rem' }}>🤠 Texas Hold&rsquo;em</h1>
                 </div>
                 <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '6px' }}>
-                  Póker No-Limit frente a 1 a 5 Bots con 3 niveles de IA
+                  Póker No-Limit frente a Bots o en Salas Online hasta 6 jugadores
                 </p>
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <div className="stat-pill coins-pill"><span>🪙</span><strong>{coins}</strong></div>
                 <button className="icon-btn" onClick={onOpenShop}><Palette size={18} color="#fbbf24" /></button>
-                <button className="icon-btn" onClick={() => setRulesOpen(true)}><BookOpen size={18} /></button>
+                <button className="icon-btn" onClick={openPokerGuide} title="Guía y Reglas"><BookOpen size={18} /></button>
                 <button className="icon-btn" onClick={onToggleMute}>{muted ? <VolumeX size={18} /> : <Volume2 size={18} />}</button>
                 <button className="icon-btn" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
               </div>
             </div>
 
             <div className="section-block">
-              <div className="section-label"><Bot size={15} /> Elige Dificultad y Tamaño de Mesa</div>
+              <div className="section-label"><Bot size={15} /> Mesa Rápida vs Bots</div>
               <div className="difficulty-grid">
                 {DIFFICULTIES.map((diff) => {
                   const active = difficulty === diff.id;
@@ -668,17 +590,63 @@ export const TexasHoldemGame = ({
               </div>
 
               <button className="btn btn-emerald" style={{ width: '100%', justifyContent: 'center', marginTop: '12px' }} onClick={startMatch}>
-                <Swords size={18} /> Sentarse a la Mesa ({1 + botCount}P · 🪙 {selectedDiff.stake} · Premio 🪙 {scaledReward})
+                <Swords size={18} /> Sentarse a la Mesa vs Bots ({1 + botCount}P · 🪙 {selectedDiff.stake} · Premio 🪙 {scaledReward})
               </button>
             </div>
+
+            {socket && (
+              <div className="section-block">
+                <OnlineRoomsPanel
+                  socket={socket}
+                  gameType="poker"
+                  maxPlayersOptions={[2, 4, 6]}
+                  defaultMaxPlayers={6}
+                  onCreateOnlineRoom={handleCreateOnlineRoom}
+                  onJoinOnlineRoom={handleJoinOnlineRoom}
+                  roomInput={roomInput}
+                  onChangeRoomInput={onChangeRoomInput}
+                />
+              </div>
+            )}
           </motion.div>
         </div>
       </div>
     );
   }
 
-  const botSeats = seats.slice(1);
-  const humanWonMatch = (playerSeat.stack || 0) > 0 && botSeats.every(b => b.stack <= 0);
+  // Unified Poker Table Data (Online OR Local)
+  const displaySeats = isOnline ? Object.values(onlineRoom.players || {}) : seats;
+  const selfSeat = isOnline
+    ? (onlineRoom.players?.[myId] || { id: myId, name: playerName, hand: [], stack: 500, bet: 0, folded: false, allIn: false })
+    : (seats[0] || { id: 'player', name: playerName, hand: [], stack: STARTING_STACK, bet: 0, folded: false, allIn: false });
+  const oppSeats = isOnline ? displaySeats.filter(s => s.id !== myId) : seats.slice(1);
+  const displayCommunity = isOnline ? (onlineRoom.community || []) : community;
+  const displayPot = isOnline ? (onlineRoom.pot ?? 0) : pot;
+  const displayStreet = isOnline ? (onlineRoom.street || 'preflop') : street;
+  const displayCurrentBet = isOnline ? (onlineRoom.currentBet ?? 0) : currentBet;
+  const displayPhase = isOnline ? (onlineRoom.winner ? 'matchOver' : onlineRoom.phase) : phase;
+  const displayHandResult = isOnline ? onlineRoom.handResult : handResult;
+  const myBestHand = evaluateBestPokerHand([...(selfSeat.hand || []), ...displayCommunity]);
+  const toCall = Math.max(0, displayCurrentBet - (selfSeat.bet || 0));
+  const isHumanTurn = isOnline
+    ? (onlineRoom.phase === 'betting' && !onlineRoom.winner && onlineRoom.currentTurn === myId && !selfSeat.folded && !selfSeat.allIn)
+    : (phase === 'betting' && turnIdx === 0 && !selfSeat.folded && !selfSeat.allIn);
+  const humanWonMatch = isOnline
+    ? onlineRoom.winner === myId
+    : ((selfSeat.stack || 0) > 0 && oppSeats.every(b => b.stack <= 0));
+
+  const sendPokerAction = (action, raiseExtra = 20) => {
+    if (!isHumanTurn) return;
+    if (isOnline) {
+      socket.emit('pokerAction', { roomId: onlineRoom.id, action, raiseExtra }, (res) => {
+        if (!res?.success && res?.error) addToast?.(res.error, 'warning');
+      });
+      return;
+    }
+    applySeatDecision({
+      currSeats: seats, currDeck: deck, currComm: community, currPot: pot, currBet: currentBet, currStreet: street, currActed: actedIds, actorIdx: 0, action, raiseExtra, currDealerIdx: dealerIdx
+    });
+  };
 
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
@@ -686,38 +654,52 @@ export const TexasHoldemGame = ({
       <div className="game-table">
         <header className="top-bar glass" style={{ borderRadius: 0 }}>
           <div className="top-bar-left">
-            <button
-              className="btn btn-ghost"
-              style={{ padding: '7px 12px' }}
-              onClick={() => {
-                if (timerRef.current) clearTimeout(timerRef.current);
-                activeSessionRef.current = false;
-                setPhase('lobby');
-              }}
-            >
-              <ArrowLeft size={16} /> <span className="hide-xs">Salir</span>
-            </button>
+            {isOnline ? (
+              <button className="btn btn-danger-soft" style={{ padding: '7px 12px' }} onClick={onLeaveRoom}>
+                <LogOut size={16} /> <span className="hide-xs">Salir</span>
+              </button>
+            ) : (
+              <button
+                className="btn btn-ghost"
+                style={{ padding: '7px 12px' }}
+                onClick={() => {
+                  if (timerRef.current) clearTimeout(timerRef.current);
+                  activeSessionRef.current = false;
+                  setPhase('lobby');
+                }}
+              >
+                <ArrowLeft size={16} /> <span className="hide-xs">Salir</span>
+              </button>
+            )}
+            {isOnline && (
+              <button className="room-code-pill" onClick={copyOnlineCode}>
+                <span>Sala: <strong>{onlineRoom.id}</strong></span>
+                {copiedCode ? <Check size={14} color="#10b981" /> : <Copy size={14} />}
+              </button>
+            )}
             <strong style={{ color: 'var(--gold)' }}>
-              🤠 Hold&rsquo;em • {selectedDiff.label}{botCount > 1 ? ` · ${1 + botCount}P` : ''}
+              🤠 Hold&rsquo;em{isOnline ? ` Online · ${displaySeats.length}P` : ` • ${selectedDiff.label}`}
             </strong>
             <div className="stat-pill coins-pill"><span>🪙</span><strong>{coins}</strong></div>
           </div>
 
           <div className="top-bar-right">
-            <span className="count-chip score-chip">Bote: ${pot}</span>
+            <span className="count-chip score-chip">Bote: ${displayPot}</span>
             <button className="icon-btn" onClick={onOpenShop}><Palette size={17} color="#fbbf24" /></button>
-            <button className="icon-btn" onClick={() => setRulesOpen(true)}><BookOpen size={17} /></button>
+            <button className="icon-btn" onClick={openPokerGuide}><BookOpen size={17} /></button>
             <button className="icon-btn" onClick={onToggleMute}>{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
             <button className="icon-btn" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
           </div>
         </header>
 
         <div className="action-banner-slot">
-          <div className="action-banner">{statusText}</div>
+          <div className="action-banner">
+            {isOnline ? (onlineRoom.lastAction?.text || (isHumanTurn ? 'Tu turno' : 'Esperando apuesta...')) : statusText}
+          </div>
         </div>
 
         <AnimatePresence>
-          {phase === 'matchOver' && (
+          {displayPhase === 'matchOver' && (
             <motion.div className="modal-backdrop gameover-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
               <motion.div className="modal-card glass gameover-card" initial={{ scale: 0.9 }} animate={{ scale: 1 }}>
                 <div className="gameover-badge"><Trophy size={40} color={humanWonMatch ? '#fbbf24' : '#94a3b8'} /></div>
@@ -725,13 +707,26 @@ export const TexasHoldemGame = ({
                   {humanWonMatch ? '¡GANASTE LA MESA!' : 'SIN FICHAS'}
                 </h1>
                 <p style={{ color: 'var(--text-muted)', marginBottom: '16px' }}>
-                  {humanWonMatch
-                    ? `Dejaste sin fichas a los ${botCount} bots. Cobras +${scaledReward} 🪙`
-                    : 'Te quedaste sin fichas en esta mesa.'}
+                  {isOnline
+                    ? onlineRoom.winReason
+                    : (humanWonMatch ? `Dejaste sin fichas a los ${botCount} bots. Cobras +${scaledReward} 🪙` : 'Te quedaste sin fichas en esta mesa.')}
                 </p>
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
-                  <button className="btn btn-gold" onClick={startMatch}><RotateCcw size={16} /> Jugar Otra</button>
-                  <button className="btn btn-ghost" onClick={() => setPhase('lobby')}>Volver</button>
+                  {isOnline ? (
+                    <>
+                      {myId === onlineRoom.hostId && (
+                        <button className="btn btn-gold" onClick={() => socket.emit('startPokerRoom', { roomId: onlineRoom.id })}>
+                          <RotateCcw size={16} /> Jugar Otra
+                        </button>
+                      )}
+                      <button className="btn btn-ghost" onClick={onLeaveRoom}>Salir de Sala</button>
+                    </>
+                  ) : (
+                    <>
+                      <button className="btn btn-gold" onClick={startMatch}><RotateCcw size={16} /> Jugar Otra</button>
+                      <button className="btn btn-ghost" onClick={() => setPhase('lobby')}>Volver</button>
+                    </>
+                  )}
                 </div>
               </motion.div>
             </motion.div>
@@ -739,33 +734,38 @@ export const TexasHoldemGame = ({
         </AnimatePresence>
 
         <div className="siete-board" style={{ maxWidth: '1040px' }}>
-          {/* AI OPPONENTS GRID */}
-          <div className={`opponents-grid opponents-count-${Math.min(3, botSeats.length)}`}>
-            {botSeats.map((bot, bIdx) => {
-              const isBotTurn = phase === 'betting' && turnIdx === bIdx + 1;
-              const isWinnerSeat = handResult?.winnerIds?.includes(bot.id);
-              const showCards = phase === 'showdown' && !bot.folded && !bot.eliminated && Object.keys(handResult?.evalBySeat || {}).length > 0;
+          {/* OPPONENTS GRID */}
+          <div className={`opponents-grid opponents-count-${Math.min(3, Math.max(1, oppSeats.length))}`}>
+            {oppSeats.map((opp, idx) => {
+              const isOppTurn = isOnline
+                ? (onlineRoom.phase === 'betting' && onlineRoom.currentTurn === opp.id)
+                : (phase === 'betting' && turnIdx === idx + 1);
+              const isWinnerSeat = displayHandResult?.winnerIds?.includes(opp.id);
+              const isDealerSeat = isOnline ? onlineRoom.dealerId === opp.id : (dealerIdx === idx + 1);
+              const showCards = isOnline
+                ? Boolean(onlineRoom.winner || (onlineRoom.phase === 'showdown' && onlineRoom.handResult?.evalRevealed && !opp.folded && !opp.eliminated))
+                : (phase === 'showdown' && !opp.folded && !opp.eliminated && Object.keys(handResult?.evalBySeat || {}).length > 0);
               return (
                 <div
-                  key={bot.id}
-                  className={`opponent-card glass ${isBotTurn ? 'turn-active' : ''} ${isWinnerSeat ? 'seat-winner' : ''}`}
-                  style={{ opacity: bot.eliminated || bot.folded ? 0.55 : 1 }}
+                  key={opp.id}
+                  className={`opponent-card glass ${isOppTurn ? 'turn-active' : ''} ${isWinnerSeat ? 'seat-winner' : ''}`}
+                  style={{ opacity: opp.eliminated || opp.folded ? 0.55 : 1 }}
                 >
                   <div className="opponent-card-top">
                     <div className="opponent-badge">
-                      <Bot size={15} color="#fbbf24" />
-                      <strong>{bot.name}{dealerIdx === bIdx + 1 ? ' (D)' : ''}</strong>
-                      <span className="count-chip score-chip">${bot.stack}</span>
-                      {bot.bet > 0 && <span className="count-chip">Ap: ${bot.bet}</span>}
+                      {opp.isBot ? <Bot size={15} color="#fbbf24" /> : <span className="opp-dot" />}
+                      <strong>{opp.name}{isDealerSeat ? ' (D)' : ''}</strong>
+                      <span className="count-chip score-chip">${opp.stack}</span>
+                      {opp.bet > 0 && <span className="count-chip">Ap: ${opp.bet}</span>}
                     </div>
-                    {bot.lastAction && <span className="count-chip">{bot.lastAction}</span>}
+                    {opp.lastAction && <span className="count-chip">{opp.lastAction}</span>}
                   </div>
                   <div className="siete-cards-row" style={{ minHeight: '78px', gap: '6px' }}>
-                    {bot.hand.map((c, i) => (
+                    {(opp.hand || []).map((c, i) => (
                       <EnglishCard
-                        key={c.id}
+                        key={c.id || i}
                         card={c}
-                        faceDown={!showCards}
+                        faceDown={!showCards || c.hidden}
                         cardBack={equippedBack}
                         mini={true}
                         dealIndex={i}
@@ -780,16 +780,16 @@ export const TexasHoldemGame = ({
           {/* COMMUNITY BOARD */}
           <div className="siete-zone glass" style={{ minHeight: '165px' }}>
             <div className="siete-zone-header">
-              <span>🃏 Mesa ({street.toUpperCase()})</span>
+              <span>🃏 Mesa ({displayStreet.toUpperCase()})</span>
               <span className="siete-pot-pill" style={{ padding: '4px 12px', fontSize: '0.88rem' }}>
-                <Coins size={14} color="#fbbf24" /> Bote: <strong>${pot}</strong>
+                <Coins size={14} color="#fbbf24" /> Bote: <strong>${displayPot}</strong>
               </span>
             </div>
             <div className="siete-cards-row">
-              {community.length === 0 ? (
+              {displayCommunity.length === 0 ? (
                 <div className="siete-placeholder">Cartas comunitarias aparecerán en el Flop</div>
               ) : (
-                community.map((c, i) => (
+                displayCommunity.map((c, i) => (
                   <EnglishCard key={c.id} card={c} cardBack={equippedBack} compact={true} dealIndex={i} />
                 ))
               )}
@@ -800,13 +800,13 @@ export const TexasHoldemGame = ({
           <div className={`siete-zone glass ${isHumanTurn ? 'my-turn-glow' : ''}`} style={{ minHeight: '155px' }}>
             <div className="siete-zone-header">
               <span>
-                🙋 {playerName}{dealerIdx === 0 ? ' (Dealer)' : ''} · Fichas: <strong>${playerSeat.stack}</strong>
-                {playerSeat.bet > 0 ? ` · En mesa: $${playerSeat.bet}` : ''}
+                🙋 {selfSeat.name}{(isOnline ? onlineRoom.dealerId === myId : dealerIdx === 0) ? ' (Dealer)' : ''} · Fichas: <strong>${selfSeat.stack}</strong>
+                {selfSeat.bet > 0 ? ` · En mesa: $${selfSeat.bet}` : ''}
               </span>
               <span className="count-chip selected-chip">Tu mano: {myBestHand.name}</span>
             </div>
             <div className="siete-cards-row" style={{ minHeight: '112px' }}>
-              {(playerSeat.hand || []).map((c, i) => (
+              {(selfSeat.hand || []).map((c, i) => (
                 <EnglishCard key={c.id} card={c} cardBack={equippedBack} dealIndex={i} />
               ))}
             </div>
@@ -814,22 +814,32 @@ export const TexasHoldemGame = ({
 
           {/* ACTIONS */}
           <div className="action-bar glass" style={{ margin: 0 }}>
-            {phase === 'showdown' ? (
-              <button className="btn btn-gold" onClick={() => dealNewHand(seats, (dealerIdx + 1) % seats.length)}>
-                <RotateCcw size={16} /> Siguiente Mano
-              </button>
+            {displayPhase === 'showdown' ? (
+              isOnline ? (
+                myId === onlineRoom.hostId ? (
+                  <button className="btn btn-gold" onClick={() => socket.emit('nextPokerHand', { roomId: onlineRoom.id })}>
+                    <RotateCcw size={16} /> Siguiente Mano
+                  </button>
+                ) : (
+                  <span className="count-chip">⏳ El anfitrión repartirá la siguiente mano...</span>
+                )
+              ) : (
+                <button className="btn btn-gold" onClick={() => dealNewHand(seats, (dealerIdx + 1) % seats.length)}>
+                  <RotateCcw size={16} /> Siguiente Mano
+                </button>
+              )
             ) : (
               <>
-                <button className="btn btn-danger-soft" onClick={handleFold} disabled={!isHumanTurn || toCall === 0}>
+                <button className="btn btn-danger-soft" onClick={() => sendPokerAction('fold')} disabled={!isHumanTurn || toCall === 0}>
                   Retirarse
                 </button>
-                <button className="btn btn-emerald" onClick={handleCheckOrCall} disabled={!isHumanTurn}>
-                  {toCall > 0 ? `Igualar ($${Math.min(playerSeat.stack, toCall)})` : 'Pasar (Check)'}
+                <button className="btn btn-emerald" onClick={() => sendPokerAction('call')} disabled={!isHumanTurn}>
+                  {toCall > 0 ? `Igualar ($${Math.min(selfSeat.stack, toCall)})` : 'Pasar (Check)'}
                 </button>
                 <button
                   className="btn btn-gold"
-                  onClick={() => handleRaise(raiseAmt)}
-                  disabled={!isHumanTurn || playerSeat.stack <= toCall}
+                  onClick={() => sendPokerAction('raise', raiseAmt)}
+                  disabled={!isHumanTurn || selfSeat.stack <= toCall}
                 >
                   Subir +${raiseAmt}
                 </button>
@@ -846,10 +856,10 @@ export const TexasHoldemGame = ({
                 </select>
                 <button
                   className="btn btn-amber"
-                  onClick={() => handleRaise(playerSeat.stack)}
-                  disabled={!isHumanTurn || playerSeat.stack <= toCall}
+                  onClick={() => sendPokerAction('raise', selfSeat.stack)}
+                  disabled={!isHumanTurn || selfSeat.stack <= toCall}
                 >
-                  All-In (${playerSeat.stack})
+                  All-In (${selfSeat.stack})
                 </button>
               </>
             )}

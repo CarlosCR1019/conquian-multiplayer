@@ -37,6 +37,7 @@ export const SieteYMedioGame = ({
   onChangeCoins,
   onRecordGameResult,
   onOpenShop,
+  onOpenGuide,
   onBackToHub,
   equippedBack = 'classic',
   equippedTable = 'emerald',
@@ -221,7 +222,7 @@ export const SieteYMedioGame = ({
             <button className="icon-btn" onClick={onOpenShop} title="Tienda">
               <Palette size={17} color="#fbbf24" />
             </button>
-            <button className="icon-btn" onClick={() => setRulesOpen(true)} title="Reglas">
+            <button className="icon-btn" onClick={() => (onOpenGuide ? onOpenGuide('siete') : setRulesOpen(true))} title="Guía y Reglas">
               <BookOpen size={17} />
             </button>
             <button className="icon-btn" onClick={onToggleMute} title={muted ? 'Activar Sonido' : 'Silenciar'}>

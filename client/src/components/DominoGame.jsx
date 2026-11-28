@@ -5,6 +5,9 @@ import {
   ArrowRight,
   BookOpen,
   Bot,
+  Check,
+  Copy,
+  LogOut,
   Moon,
   Palette,
   RotateCcw,
@@ -18,6 +21,7 @@ import {
   X
 } from 'lucide-react';
 import { playSfx } from '../audio';
+import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
 import { DIFFICULTIES } from '../utils/gameHelpers';
 import {
   chooseDominoAIMove,
@@ -32,7 +36,6 @@ import {
 
 const EXTRA_BOTS = ['Bot Sofía', 'Bot Mateo', 'Bot Luna'];
 
-// 3x3 grid pip positions for values 0..6
 const PIP_POSITIONS = {
   0: [],
   1: [4],
@@ -64,23 +67,26 @@ const DominoTileView = ({
   compact = false,
   onClick,
   disabled = false
-}) => {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className={`domino-tile ${horizontal ? 'horizontal' : 'vertical'} ${selected ? 'selected' : ''} ${playable ? 'playable' : ''} ${compact ? 'compact' : ''}`}
-    >
-      <DominoHalf pips={tile.left} />
-      <span className="domino-divider" />
-      <DominoHalf pips={tile.right} />
-    </button>
-  );
-};
+}) => (
+  <button
+    type="button"
+    disabled={disabled}
+    onClick={onClick}
+    className={`domino-tile ${horizontal ? 'horizontal' : 'vertical'} ${selected ? 'selected' : ''} ${playable ? 'playable' : ''} ${compact ? 'compact' : ''}`}
+  >
+    <DominoHalf pips={tile.left} />
+    <span className="domino-divider" />
+    <DominoHalf pips={tile.right} />
+  </button>
+);
 
 export const DominoGame = ({
+  socket,
+  myId,
   playerName,
+  playerToken,
+  onlineRoom = null,
+  setRoom,
   theme,
   onToggleTheme,
   muted,
@@ -90,12 +96,16 @@ export const DominoGame = ({
   onRecordGameResult,
   difficulty,
   onSelectDifficulty,
+  roomInput = '',
+  onChangeRoomInput,
   onOpenShop,
+  onOpenGuide,
   onBackToHub,
+  onLeaveRoom,
   equippedTable = 'emerald',
   addToast
 }) => {
-  const [phase, setPhase] = useState('lobby'); // lobby | playing | finished
+  const [phase, setPhase] = useState('lobby'); // lobby | playing | finished (local only)
   const [botCount, setBotCount] = useState(3);
   const [seats, setSeats] = useState([]);
   const [chain, setChain] = useState([]);
@@ -107,6 +117,7 @@ export const DominoGame = ({
   const [finishInfo, setFinishInfo] = useState(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [coinFx, setCoinFx] = useState(null);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const timerRef = useRef(null);
   const activeRef = useRef(false);
@@ -117,6 +128,7 @@ export const DominoGame = ({
     };
   }, []);
 
+  const isOnline = Boolean(onlineRoom && onlineRoom.gameType === 'domino');
   const selectedDiff = DIFFICULTIES.find(d => d.id === difficulty) || DIFFICULTIES[1];
   const scaledReward = Math.round(selectedDiff.reward * (1 + (botCount - 1) * 0.45));
   const scaledXpWin = Math.round(selectedDiff.xpWin * (1 + (botCount - 1) * 0.25));
@@ -127,6 +139,48 @@ export const DominoGame = ({
     setTimeout(() => setCoinFx((c) => (c?.id === id ? null : c)), 1600);
   };
 
+  /* --- ONLINE ROOM HANDLERS --- */
+  const handleCreateOnlineRoom = ({ maxPlayers = 4, isPublic = true } = {}) => {
+    if (!socket) return;
+    const roomId = 'DM-' + Math.random().toString(36).substring(2, 6).toUpperCase();
+    socket.emit(
+      'createPartyRoom',
+      { gameType: 'domino', roomId, playerName, maxPlayers, isPublic, difficulty, playerToken },
+      (res) => {
+        if (res?.success) {
+          localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: false }));
+          setRoom?.(res.room);
+          addToast?.(`Sala de Dominó ${roomId} (${maxPlayers}P) creada.`, 'success');
+        } else {
+          addToast?.(res?.error || 'No se pudo crear la sala.', 'error');
+        }
+      }
+    );
+  };
+
+  const handleJoinOnlineRoom = (code) => {
+    if (!socket || !code) return addToast?.('Ingresa un código válido.', 'warning');
+    socket.emit('joinRoom', { roomId: code, playerName, playerToken }, (res) => {
+      if (res?.success) {
+        localStorage.setItem('conquian_active_room', JSON.stringify({ roomId: code, isBotMatch: false }));
+        setRoom?.(res.room);
+        addToast?.(`Te uniste a la sala ${code}.`, 'success');
+      } else {
+        addToast?.(res?.error || 'No se pudo unir a la sala.', 'error');
+      }
+    });
+  };
+
+  const copyOnlineCode = () => {
+    if (!onlineRoom?.id) return;
+    navigator.clipboard?.writeText(onlineRoom.id).then(() => {
+      setCopiedCode(true);
+      addToast?.(`Código ${onlineRoom.id} copiado.`, 'success');
+      setTimeout(() => setCopiedCode(false), 1800);
+    }).catch(() => {});
+  };
+
+  /* --- LOCAL VS BOTS ENGINE --- */
   const concludeMatch = ({ finalSeats, winnerId, reason, blockedTotals = null }) => {
     activeRef.current = false;
     setPhase('finished');
@@ -141,7 +195,6 @@ export const DominoGame = ({
 
     const isWin = winnerId === 'player';
     const isDraw = winnerId === 'empate';
-
     if (isWin) {
       onChangeCoins((prev) => prev + scaledReward);
       showCoinFx(`+${scaledReward}`, 'win');
@@ -156,13 +209,11 @@ export const DominoGame = ({
       playSfx('lose');
       onRecordGameResult({ won: false, draw: false, xpGain: selectedDiff.xpLoss });
     }
-
     setFinishInfo({ winnerId, reason, totals });
   };
 
   const stepTurn = ({ nextSeats, nextChain, nextBoneyard, nextPassStreak, nextIdx }) => {
     if (!activeRef.current) return;
-
     const actor = nextSeats[nextIdx];
     setTurnIdx(nextIdx);
     setPassStreak(nextPassStreak);
@@ -183,11 +234,9 @@ export const DominoGame = ({
     setStatusText(`${actor.name} está analizando sus fichas...`);
     timerRef.current = setTimeout(() => {
       if (!activeRef.current) return;
-
       const workingHand = [...actor.hand];
       const workingBoneyard = [...nextBoneyard];
       let move = chooseDominoAIMove(workingHand, nextChain, selectedDiff.id);
-
       while (!move && workingBoneyard.length > 0) {
         workingHand.push(workingBoneyard.shift());
         move = chooseDominoAIMove(workingHand, nextChain, selectedDiff.id);
@@ -197,7 +246,6 @@ export const DominoGame = ({
         const { nextChain: updatedChain } = placeDominoTile(nextChain, move.tile, move.side);
         const updatedHand = workingHand.filter(t => t.id !== move.tile.id);
         const updatedSeats = nextSeats.map((s, i) => (i === nextIdx ? { ...s, hand: updatedHand } : s));
-
         setChain(updatedChain);
         setBoneyard(workingBoneyard);
         setSeats(updatedSeats);
@@ -212,7 +260,6 @@ export const DominoGame = ({
           });
           return;
         }
-
         stepTurn({
           nextSeats: updatedSeats,
           nextChain: updatedChain,
@@ -223,7 +270,6 @@ export const DominoGame = ({
         return;
       }
 
-      // Bot must pass (boneyard exhausted)
       const updatedSeats = nextSeats.map((s, i) => (i === nextIdx ? { ...s, hand: workingHand } : s));
       const newStreak = nextPassStreak + 1;
       setBoneyard(workingBoneyard);
@@ -243,7 +289,6 @@ export const DominoGame = ({
         });
         return;
       }
-
       stepTurn({
         nextSeats: updatedSeats,
         nextChain,
@@ -272,10 +317,7 @@ export const DominoGame = ({
     const totalPlayers = 1 + botCount;
     const { hands, boneyard: initialBoneyard } = dealDominoGame(totalPlayers);
     const { starterIdx } = findDominoStarter(hands);
-
-    const initSeats = [
-      { id: 'player', name: playerName, isBot: false, hand: hands[0] }
-    ];
+    const initSeats = [{ id: 'player', name: playerName, isBot: false, hand: hands[0] }];
     for (let i = 0; i < botCount; i++) {
       initSeats.push({
         id: `bot_${i + 1}`,
@@ -305,12 +347,23 @@ export const DominoGame = ({
   };
 
   const playPlayerTileOnSide = (tile, side) => {
-    if (phase !== 'playing' || turnIdx !== 0) return;
+    if (isOnline) {
+      socket.emit('playDominoTile', { roomId: onlineRoom.id, tileId: tile.id, side }, (res) => {
+        if (res?.success) {
+          setPendingTile(null);
+          playSfx('play');
+        } else if (res?.error) {
+          playSfx('error');
+          addToast?.(res.error, 'warning');
+        }
+      });
+      return;
+    }
 
+    if (phase !== 'playing' || turnIdx !== 0) return;
     const { nextChain } = placeDominoTile(chain, tile, side);
     const updatedHand = seats[0].hand.filter(t => t.id !== tile.id);
     const updatedSeats = seats.map((s, i) => (i === 0 ? { ...s, hand: updatedHand } : s));
-
     setChain(nextChain);
     setSeats(updatedSeats);
     setPendingTile(null);
@@ -324,19 +377,17 @@ export const DominoGame = ({
       });
       return;
     }
-
-    stepTurn({
-      nextSeats: updatedSeats,
-      nextChain,
-      nextBoneyard: boneyard,
-      nextPassStreak: 0,
-      nextIdx: 1 % updatedSeats.length
-    });
+    stepTurn({ nextSeats: updatedSeats, nextChain, nextBoneyard: boneyard, nextPassStreak: 0, nextIdx: 1 % updatedSeats.length });
   };
 
+  const activeChain = isOnline ? (onlineRoom.chain || []) : chain;
+  const isMyTurn = isOnline
+    ? (onlineRoom.phase === 'playing' && !onlineRoom.winner && onlineRoom.currentTurn === myId)
+    : (phase === 'playing' && turnIdx === 0);
+
   const handleTileClick = (tile) => {
-    if (phase !== 'playing' || turnIdx !== 0) return;
-    const sides = getPlayableDominoSides(tile, chain);
+    if (!isMyTurn) return;
+    const sides = getPlayableDominoSides(tile, activeChain);
     if (sides.length === 0) return;
     if (sides.length === 1) {
       playPlayerTileOnSide(tile, sides[0]);
@@ -347,11 +398,19 @@ export const DominoGame = ({
   };
 
   const handleDrawFromBoneyard = () => {
-    if (phase !== 'playing' || turnIdx !== 0 || boneyard.length === 0) return;
+    if (!isMyTurn) return;
+    if (isOnline) {
+      socket.emit('drawDominoBoneyard', { roomId: onlineRoom.id }, (res) => {
+        if (res?.success) playSfx('flip');
+        else if (res?.error) addToast?.(res.error, 'warning');
+      });
+      return;
+    }
+
+    if (boneyard.length === 0) return;
     const drawn = boneyard[0];
     const restBoneyard = boneyard.slice(1);
     const updatedSeats = seats.map((s, i) => (i === 0 ? { ...s, hand: [...s.hand, drawn] } : s));
-
     setBoneyard(restBoneyard);
     setSeats(updatedSeats);
     playSfx('flip');
@@ -365,11 +424,18 @@ export const DominoGame = ({
   };
 
   const handleHumanPass = () => {
-    if (phase !== 'playing' || turnIdx !== 0 || boneyard.length > 0) return;
-    const newStreak = passStreak + 1;
+    if (!isMyTurn) return;
     setPendingTile(null);
     playSfx('select');
+    if (isOnline) {
+      socket.emit('passDominoTurn', { roomId: onlineRoom.id }, (res) => {
+        if (!res?.success && res?.error) addToast?.(res.error, 'warning');
+      });
+      return;
+    }
 
+    if (boneyard.length > 0) return;
+    const newStreak = passStreak + 1;
     if (newStreak >= seats.length) {
       const blocked = resolveBlockedDomino(seats);
       const winnerName = blocked.winnerId === 'empate'
@@ -383,14 +449,12 @@ export const DominoGame = ({
       });
       return;
     }
+    stepTurn({ nextSeats: seats, nextChain: chain, nextBoneyard: boneyard, nextPassStreak: newStreak, nextIdx: 1 % seats.length });
+  };
 
-    stepTurn({
-      nextSeats: seats,
-      nextChain: chain,
-      nextBoneyard: boneyard,
-      nextPassStreak: newStreak,
-      nextIdx: 1 % seats.length
-    });
+  const openDominoGuide = () => {
+    if (onOpenGuide) onOpenGuide('domino');
+    else setRulesOpen(true);
   };
 
   const DominoRules = (
@@ -408,11 +472,11 @@ export const DominoGame = ({
             <div className="rules-grid">
               <div className="rule-card">
                 <h4>1. Cadena Doble 6</h4>
-                <p>Cada jugador recibe <strong>7 fichas</strong> (de 28). Inicia quien tenga la mula más alta (6-6). Enlaza fichas cuyo número coincida con algún extremo de la mesa.</p>
+                <p>Cada jugador recibe <strong>7 fichas</strong>. Inicia quien tenga la mula más alta (6-6). Enlaza fichas cuyo número coincida con un extremo.</p>
               </div>
               <div className="rule-card">
                 <h4>2. Dominó o Trancado</h4>
-                <p>Gana el primero en quedarse sin fichas. Si nadie puede poner y no queda pozo (<strong>juego trancado</strong>), gana quien sume <strong>menos puntos en mano</strong>.</p>
+                <p>Gana quien quede sin fichas o quien sume <strong>menos puntos</strong> al trancarse. Juega en línea hasta 4 personas o contra bots.</p>
               </div>
             </div>
             <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end' }}>
@@ -424,7 +488,26 @@ export const DominoGame = ({
     </AnimatePresence>
   );
 
-  if (phase === 'lobby') {
+  if (isOnline && onlineRoom.phase === 'lobby') {
+    return (
+      <div className="app-container" data-theme={theme} data-table={equippedTable}>
+        <OnlineWaitingRoom
+          room={onlineRoom}
+          myId={myId}
+          onCopyCode={copyOnlineCode}
+          copiedCode={copiedCode}
+          onAddBot={() => socket.emit('addBotToRoom', { roomId: onlineRoom.id, difficulty })}
+          onStartMatch={() => socket.emit('startDominoRoom', { roomId: onlineRoom.id }, (res) => {
+            if (!res?.success && res?.error) addToast?.(res.error, 'warning');
+          })}
+          onLeaveRoom={onLeaveRoom}
+          title="🁣 Sala Online de Dominó"
+        />
+      </div>
+    );
+  }
+
+  if (!isOnline && phase === 'lobby') {
     return (
       <div className="app-container" data-theme={theme} data-table={equippedTable}>
         {DominoRules}
@@ -439,20 +522,20 @@ export const DominoGame = ({
                   <h1 className="lobby-title" style={{ margin: 0, fontSize: '2rem' }}>🁣 Dominó Mexicano</h1>
                 </div>
                 <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '6px' }}>
-                  Doble 6 clásico contra 1 a 3 Bots (mesa hasta 4 jugadores)
+                  Doble 6 clásico contra bots o en Salas Online (2–4 jugadores)
                 </p>
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <div className="stat-pill coins-pill"><span>🪙</span><strong>{coins}</strong></div>
                 <button className="icon-btn" onClick={onOpenShop}><Palette size={18} color="#fbbf24" /></button>
-                <button className="icon-btn" onClick={() => setRulesOpen(true)}><BookOpen size={18} /></button>
+                <button className="icon-btn" onClick={openDominoGuide} title="Guía y Reglas"><BookOpen size={18} /></button>
                 <button className="icon-btn" onClick={onToggleMute}>{muted ? <VolumeX size={18} /> : <Volume2 size={18} />}</button>
                 <button className="icon-btn" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
               </div>
             </div>
 
             <div className="section-block">
-              <div className="section-label"><Bot size={15} /> Elige Nivel y Jugadores</div>
+              <div className="section-label"><Bot size={15} /> Partida Rápida vs Bots</div>
               <div className="difficulty-grid">
                 {DIFFICULTIES.map((diff) => {
                   const active = difficulty === diff.id;
@@ -505,21 +588,45 @@ export const DominoGame = ({
 
               <button className="btn btn-emerald" style={{ width: '100%', justifyContent: 'center', marginTop: '12px' }} onClick={startMatch}>
                 <Swords size={18} />
-                Jugar Dominó ({1 + botCount}P) · Apuesta 🪙 {selectedDiff.stake} · Premio 🪙 {scaledReward}
+                Jugar Dominó vs Bots ({1 + botCount}P) · Apuesta 🪙 {selectedDiff.stake} · Premio 🪙 {scaledReward}
               </button>
             </div>
+
+            {socket && (
+              <div className="section-block">
+                <OnlineRoomsPanel
+                  socket={socket}
+                  gameType="domino"
+                  maxPlayersOptions={[2, 3, 4]}
+                  defaultMaxPlayers={4}
+                  onCreateOnlineRoom={handleCreateOnlineRoom}
+                  onJoinOnlineRoom={handleJoinOnlineRoom}
+                  roomInput={roomInput}
+                  onChangeRoomInput={onChangeRoomInput}
+                />
+              </div>
+            )}
           </motion.div>
         </div>
       </div>
     );
   }
 
-  const playerSeat = seats[0] || { id: 'player', name: playerName, hand: [] };
-  const botSeats = seats.slice(1);
-  const { leftEnd, rightEnd } = getChainEnds(chain);
-  const humanHasMove = playerSeat.hand.some(t => getPlayableDominoSides(t, chain).length > 0);
-  const isWin = finishInfo?.winnerId === 'player';
-  const isDraw = finishInfo?.winnerId === 'empate';
+  const displaySeats = isOnline ? Object.values(onlineRoom.players || {}) : seats;
+  const selfSeat = isOnline
+    ? (onlineRoom.players?.[myId] || { id: myId, name: playerName, hand: [] })
+    : (seats[0] || { id: 'player', name: playerName, hand: [] });
+  const oppSeats = isOnline ? displaySeats.filter(s => s.id !== myId) : seats.slice(1);
+  const displayBoneyardCount = isOnline ? (onlineRoom.boneyardCount ?? 0) : boneyard.length;
+  const { leftEnd, rightEnd } = getChainEnds(activeChain);
+  const humanHasMove = (selfSeat.hand || []).some(t => getPlayableDominoSides(t, activeChain).length > 0);
+  const displayFinished = isOnline ? Boolean(onlineRoom.winner) : (phase === 'finished' && Boolean(finishInfo));
+  const isWin = isOnline ? onlineRoom.winner === myId : finishInfo?.winnerId === 'player';
+  const isDraw = isOnline ? onlineRoom.winner === 'empate' : finishInfo?.winnerId === 'empate';
+  const myIdKey = isOnline ? myId : 'player';
+  const totalsList = isOnline
+    ? (onlineRoom.blockedTotals || displaySeats.map(p => ({ id: p.id, name: p.name, count: p.tileCount ?? p.hand?.length ?? 0, pips: sumDominoPips(p.hand || []) })))
+    : (finishInfo?.totals || []);
 
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
@@ -527,18 +634,32 @@ export const DominoGame = ({
       <div className="game-table">
         <header className="top-bar glass" style={{ borderRadius: 0 }}>
           <div className="top-bar-left">
-            <button
-              className="btn btn-ghost"
-              style={{ padding: '7px 12px' }}
-              onClick={() => {
-                if (timerRef.current) clearTimeout(timerRef.current);
-                activeRef.current = false;
-                setPhase('lobby');
-              }}
-            >
-              <ArrowLeft size={16} /> <span className="hide-xs">Salir</span>
-            </button>
-            <strong style={{ color: 'var(--gold)' }}>🁣 Dominó • {1 + botCount}P</strong>
+            {isOnline ? (
+              <button className="btn btn-danger-soft" style={{ padding: '7px 12px' }} onClick={onLeaveRoom}>
+                <LogOut size={16} /> <span className="hide-xs">Salir</span>
+              </button>
+            ) : (
+              <button
+                className="btn btn-ghost"
+                style={{ padding: '7px 12px' }}
+                onClick={() => {
+                  if (timerRef.current) clearTimeout(timerRef.current);
+                  activeRef.current = false;
+                  setPhase('lobby');
+                }}
+              >
+                <ArrowLeft size={16} /> <span className="hide-xs">Salir</span>
+              </button>
+            )}
+            {isOnline && (
+              <button className="room-code-pill" onClick={copyOnlineCode}>
+                <span>Sala: <strong>{onlineRoom.id}</strong></span>
+                {copiedCode ? <Check size={14} color="#10b981" /> : <Copy size={14} />}
+              </button>
+            )}
+            <strong style={{ color: 'var(--gold)' }}>
+              🁣 Dominó{isOnline ? ` Online · ${displaySeats.length}P` : ` • ${1 + botCount}P`}
+            </strong>
             <div className="coin-counter-wrap">
               <div className="stat-pill coins-pill"><span>🪙</span><strong>{coins}</strong></div>
               <AnimatePresence>
@@ -558,32 +679,36 @@ export const DominoGame = ({
           </div>
 
           <div className="top-bar-right">
-            <span className="count-chip score-chip">Pozo: {boneyard.length}</span>
+            <span className="count-chip score-chip">Pozo: {displayBoneyardCount}</span>
             <button className="icon-btn" onClick={onOpenShop}><Palette size={17} color="#fbbf24" /></button>
-            <button className="icon-btn" onClick={() => setRulesOpen(true)}><BookOpen size={17} /></button>
+            <button className="icon-btn" onClick={openDominoGuide}><BookOpen size={17} /></button>
             <button className="icon-btn" onClick={onToggleMute}>{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
             <button className="icon-btn" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
           </div>
         </header>
 
         <div className="action-banner-slot">
-          <div className="action-banner">{statusText}</div>
+          <div className="action-banner">
+            {isOnline ? (onlineRoom.lastAction?.text || (isMyTurn ? 'Tu turno — Toca una ficha resaltada' : 'Esperando jugada...')) : statusText}
+          </div>
         </div>
 
         <AnimatePresence>
-          {phase === 'finished' && finishInfo && (
+          {displayFinished && (
             <motion.div className="modal-backdrop gameover-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
               <motion.div className="modal-card glass gameover-card" initial={{ scale: 0.9 }} animate={{ scale: 1 }}>
                 <div className="gameover-badge"><Trophy size={40} color={isWin ? '#fbbf24' : '#94a3b8'} /></div>
                 <h1 style={{ fontSize: '2.3rem', color: isWin ? '#10b981' : isDraw ? '#eab308' : '#ef4444' }}>
                   {isWin ? '¡DOMINÓ! GANASTE' : isDraw ? 'EMPATE' : 'DERROTA'}
                 </h1>
-                <p style={{ color: 'var(--text-muted)', marginBottom: '12px' }}>{finishInfo.reason}</p>
+                <p style={{ color: 'var(--text-muted)', marginBottom: '12px' }}>
+                  {isOnline ? onlineRoom.winReason : finishInfo?.reason}
+                </p>
 
                 <div className="standings-list">
-                  {finishInfo.totals.map((t, idx) => (
-                    <div key={t.id} className={`standing-row ${t.id === 'player' ? 'me' : ''}`}>
-                      <span>#{idx + 1} {t.id === 'player' ? '🙋 ' : '🤖 '}{t.name}</span>
+                  {totalsList.map((t, idx) => (
+                    <div key={t.id} className={`standing-row ${t.id === myIdKey ? 'me' : ''}`}>
+                      <span>#{idx + 1} {t.id === myIdKey ? '🙋 ' : '👤 '}{t.name}</span>
                       <strong>{t.count} fichas · {t.pips} pts</strong>
                     </div>
                   ))}
@@ -593,42 +718,60 @@ export const DominoGame = ({
                   <div className="reward-box">
                     <span className="reward-label">Monedas</span>
                     <strong style={{ color: isWin ? '#fbbf24' : isDraw ? '#eab308' : '#f87171' }}>
-                      🪙 {isWin ? `+${scaledReward}` : isDraw ? `+${selectedDiff.stake}` : `-${selectedDiff.stake}`}
+                      🪙 {isOnline
+                        ? (isWin ? `+${onlineRoom.reward}` : isDraw ? `+${onlineRoom.stake}` : '0')
+                        : (isWin ? `+${scaledReward}` : isDraw ? `+${selectedDiff.stake}` : `-${selectedDiff.stake}`)}
                     </strong>
                   </div>
                   <div className="reward-box">
                     <span className="reward-label">Experiencia</span>
-                    <strong style={{ color: '#60a5fa' }}>✨ +{isWin ? scaledXpWin : selectedDiff.xpLoss} XP</strong>
+                    <strong style={{ color: '#60a5fa' }}>
+                      ✨ +{isOnline ? (isWin ? onlineRoom.xpWin : onlineRoom.xpLoss) : (isWin ? scaledXpWin : selectedDiff.xpLoss)} XP
+                    </strong>
                   </div>
                 </div>
 
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '18px' }}>
-                  <button className="btn btn-gold" onClick={startMatch}><RotateCcw size={16} /> Jugar Otra</button>
-                  <button className="btn btn-ghost" onClick={() => setPhase('lobby')}>Volver</button>
+                  {isOnline ? (
+                    <>
+                      {myId === onlineRoom.hostId && (
+                        <button className="btn btn-gold" onClick={() => socket.emit('startDominoRoom', { roomId: onlineRoom.id })}>
+                          <RotateCcw size={16} /> Revancha
+                        </button>
+                      )}
+                      <button className="btn btn-ghost" onClick={onLeaveRoom}>Salir de Sala</button>
+                    </>
+                  ) : (
+                    <>
+                      <button className="btn btn-gold" onClick={startMatch}><RotateCcw size={16} /> Jugar Otra</button>
+                      <button className="btn btn-ghost" onClick={() => setPhase('lobby')}>Volver</button>
+                    </>
+                  )}
                 </div>
               </motion.div>
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* BOTS ROW */}
+        {/* OPPONENTS ROW */}
         <section className="opponent-area">
-          <div className={`opponents-grid opponents-count-${botSeats.length}`}>
-            {botSeats.map((bot, idx) => {
-              const isBotTurn = turnIdx === idx + 1;
+          <div className={`opponents-grid opponents-count-${Math.min(3, Math.max(1, oppSeats.length))}`}>
+            {oppSeats.map((opp, idx) => {
+              const isTurn = isOnline ? (onlineRoom.currentTurn === opp.id && !onlineRoom.winner) : (turnIdx === idx + 1);
+              const count = opp.tileCount ?? (opp.hand || []).length;
               return (
-                <div key={bot.id} className={`opponent-card glass ${isBotTurn ? 'turn-active' : ''}`}>
+                <div key={opp.id} className={`opponent-card glass ${isTurn ? 'turn-active' : ''}`}>
                   <div className="opponent-card-top">
                     <div className="opponent-badge">
-                      <Bot size={15} color="#fbbf24" />
-                      <strong>{bot.name}</strong>
-                      <span className="count-chip score-chip">{bot.hand.length} fichas</span>
+                      {opp.isBot ? <Bot size={15} color="#fbbf24" /> : <span className="opp-dot" />}
+                      <strong>{opp.name}</strong>
+                      <span className="count-chip score-chip">{count} fichas</span>
                     </div>
-                    {isBotTurn && <span className="thinking-badge">Tirando...</span>}
+                    {isTurn && <span className="thinking-badge">En turno</span>}
                   </div>
                   <div className="domino-back-fan">
-                    {bot.hand.map((t) => (
-                      <span key={t.id} className="domino-back-pip" />
+                    {Array.from({ length: count }, (_, i) => (
+                      <span key={i} className="domino-back-pip" />
                     ))}
                   </div>
                 </div>
@@ -640,8 +783,8 @@ export const DominoGame = ({
         {/* DOMINO BOARD CHAIN */}
         <div className="melds-area glass" style={{ minHeight: '190px', justifyContent: 'center' }}>
           <div className="melds-header" style={{ width: '100%' }}>
-            <span>Mesa de Dominó ({chain.length} / 28 fichas colocadas)</span>
-            {chain.length > 0 && (
+            <span>Mesa de Dominó ({activeChain.length} / 28 fichas colocadas)</span>
+            {activeChain.length > 0 && (
               <div style={{ display: 'flex', gap: '8px' }}>
                 <span className="count-chip selected-chip">Extremo Izq: {leftEnd}</span>
                 <span className="count-chip selected-chip">Extremo Der: {rightEnd}</span>
@@ -650,10 +793,10 @@ export const DominoGame = ({
           </div>
 
           <div className="domino-board">
-            {chain.length === 0 ? (
+            {activeChain.length === 0 ? (
               <div className="siete-placeholder">La mesa está limpia — coloca la primera ficha</div>
             ) : (
-              chain.map((tile) => (
+              activeChain.map((tile) => (
                 <DominoTileView
                   key={tile.id}
                   tile={tile}
@@ -665,7 +808,7 @@ export const DominoGame = ({
             )}
           </div>
 
-          {pendingTile && (
+          {pendingTile && isMyTurn && (
             <div className="domino-side-picker">
               <span>Elige en qué punta colocar [{pendingTile.left}|{pendingTile.right}]:</span>
               <button className="btn btn-gold" onClick={() => playPlayerTileOnSide(pendingTile, 'left')}>
@@ -679,11 +822,11 @@ export const DominoGame = ({
         </div>
 
         {/* ACTION BAR WHEN STUCK */}
-        {turnIdx === 0 && !humanHasMove && (
+        {isMyTurn && !humanHasMove && (
           <div className="action-bar glass">
-            {boneyard.length > 0 ? (
+            {displayBoneyardCount > 0 ? (
               <button className="btn btn-gold pulse-btn" onClick={handleDrawFromBoneyard}>
-                Robar del Pozo ({boneyard.length} disponibles)
+                Robar del Pozo ({displayBoneyardCount} disponibles)
               </button>
             ) : (
               <button className="btn btn-amber pulse-btn" onClick={handleHumanPass}>
@@ -694,16 +837,16 @@ export const DominoGame = ({
         )}
 
         {/* PLAYER HAND */}
-        <section className={`player-area glass ${turnIdx === 0 ? 'my-turn-glow' : ''}`}>
+        <section className={`player-area glass ${isMyTurn ? 'my-turn-glow' : ''}`}>
           <div className="player-area-header">
             <h3 style={{ margin: 0, fontSize: '1.05rem' }}>
-              Tus Fichas ({playerName}) — {playerSeat.hand.length} fichas ({sumDominoPips(playerSeat.hand)} pts)
+              Tus Fichas ({selfSeat.name}) — {(selfSeat.hand || []).length} fichas ({sumDominoPips(selfSeat.hand || [])} pts)
             </h3>
           </div>
           <div className="domino-hand-row">
-            {playerSeat.hand.map((tile) => {
-              const sides = getPlayableDominoSides(tile, chain);
-              const canPlay = turnIdx === 0 && sides.length > 0;
+            {(selfSeat.hand || []).map((tile) => {
+              const sides = getPlayableDominoSides(tile, activeChain);
+              const canPlay = isMyTurn && sides.length > 0;
               return (
                 <DominoTileView
                   key={tile.id}

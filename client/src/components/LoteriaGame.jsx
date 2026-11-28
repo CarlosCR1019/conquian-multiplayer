@@ -4,7 +4,10 @@ import {
   ArrowLeft,
   BookOpen,
   Bot,
+  Check,
   Coins,
+  Copy,
+  LogOut,
   Moon,
   Palette,
   RefreshCw,
@@ -17,13 +20,16 @@ import {
   X
 } from 'lucide-react';
 import { playSfx } from '../audio';
+import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
 import {
+  LOTERIA_CARDS,
   LOTERIA_WIN_MODES,
   checkLoteriaWin,
   createShuffledLoteriaDeck,
   generateLoteriaTabla
 } from '../utils/mexicanGames';
 
+const CARD_BY_ID = Object.fromEntries(LOTERIA_CARDS.map(c => [c.id, c]));
 const BOT_NAMES = ['Bot Lupita', 'Bot Pancho', 'Bot Valentina', 'Bot Emiliano', 'Bot Frida'];
 const SPEED_OPTIONS = [
   { id: 'slow', label: 'Lento', ms: 3400 },
@@ -32,7 +38,12 @@ const SPEED_OPTIONS = [
 ];
 
 export const LoteriaGame = ({
+  socket,
+  myId,
   playerName,
+  playerToken,
+  onlineRoom = null,
+  setRoom,
   theme,
   onToggleTheme,
   muted,
@@ -40,12 +51,17 @@ export const LoteriaGame = ({
   coins,
   onChangeCoins,
   onRecordGameResult,
+  difficulty = 'medium',
+  roomInput = '',
+  onChangeRoomInput,
   onOpenShop,
+  onOpenGuide,
   onBackToHub,
+  onLeaveRoom,
   equippedTable = 'emerald',
   addToast
 }) => {
-  const [phase, setPhase] = useState('lobby'); // lobby | playing | finished
+  const [phase, setPhase] = useState('lobby'); // lobby | playing | finished (local)
   const [winMode, setWinMode] = useState('linea');
   const [botCount, setBotCount] = useState(3);
   const [speedId, setSpeedId] = useState('normal');
@@ -59,10 +75,14 @@ export const LoteriaGame = ({
   const [roundResult, setRoundResult] = useState(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [coinFx, setCoinFx] = useState(null);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const timerRef = useRef(null);
   const botClaimTimerRef = useRef(null);
   const activeRef = useRef(false);
+  const prevOnlineCardRef = useRef(null);
+
+  const isOnline = Boolean(onlineRoom && onlineRoom.gameType === 'loteria');
 
   const stopVoice = () => {
     if (typeof window !== 'undefined' && window.speechSynthesis) {
@@ -78,7 +98,7 @@ export const LoteriaGame = ({
     };
   }, []);
 
-  const modeCfg = LOTERIA_WIN_MODES.find(m => m.id === winMode) || LOTERIA_WIN_MODES[0];
+  const modeCfg = LOTERIA_WIN_MODES.find(m => m.id === (isOnline ? onlineRoom.winMode : winMode)) || LOTERIA_WIN_MODES[0];
   const speedCfg = SPEED_OPTIONS.find(s => s.id === speedId) || SPEED_OPTIONS[1];
   const scaledReward = Math.round(modeCfg.reward * (1 + (botCount - 1) * 0.3));
   const scaledXp = Math.round(modeCfg.xp * (1 + (botCount - 1) * 0.2));
@@ -96,12 +116,81 @@ export const LoteriaGame = ({
     }
   };
 
+  // Announce newly called cards in Online mode
+  useEffect(() => {
+    if (!isOnline || onlineRoom.phase !== 'playing' || onlineRoom.winner) {
+      prevOnlineCardRef.current = null;
+      return;
+    }
+    const cardId = onlineRoom.currentCardId;
+    if (cardId && cardId !== prevOnlineCardRef.current) {
+      prevOnlineCardRef.current = cardId;
+      const card = CARD_BY_ID[cardId];
+      if (card) {
+        playSfx('flip');
+        speakCard(card);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnline, onlineRoom?.currentCardId, onlineRoom?.phase, onlineRoom?.winner]);
+
   const showCoinFx = (text, kind) => {
     const id = Date.now() + Math.random();
     setCoinFx({ id, text, kind });
     setTimeout(() => setCoinFx((c) => (c?.id === id ? null : c)), 1600);
   };
 
+  /* --- ONLINE ROOM HANDLERS --- */
+  const handleCreateOnlineRoom = ({ maxPlayers = 8, isPublic = true } = {}) => {
+    if (!socket) return;
+    const roomId = 'LT-' + Math.random().toString(36).substring(2, 6).toUpperCase();
+    socket.emit(
+      'createPartyRoom',
+      {
+        gameType: 'loteria',
+        roomId,
+        playerName,
+        maxPlayers,
+        isPublic,
+        difficulty,
+        options: { winMode, speedMs: speedCfg.ms },
+        playerToken
+      },
+      (res) => {
+        if (res?.success) {
+          localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: false }));
+          setRoom?.(res.room);
+          addToast?.(`Sala de Lotería ${roomId} (${maxPlayers}P) creada.`, 'success');
+        } else {
+          addToast?.(res?.error || 'No se pudo crear la sala.', 'error');
+        }
+      }
+    );
+  };
+
+  const handleJoinOnlineRoom = (code) => {
+    if (!socket || !code) return addToast?.('Ingresa un código válido.', 'warning');
+    socket.emit('joinRoom', { roomId: code, playerName, playerToken }, (res) => {
+      if (res?.success) {
+        localStorage.setItem('conquian_active_room', JSON.stringify({ roomId: code, isBotMatch: false }));
+        setRoom?.(res.room);
+        addToast?.(`Te uniste a la sala ${code}.`, 'success');
+      } else {
+        addToast?.(res?.error || 'No se pudo unir a la sala.', 'error');
+      }
+    });
+  };
+
+  const copyOnlineCode = () => {
+    if (!onlineRoom?.id) return;
+    navigator.clipboard?.writeText(onlineRoom.id).then(() => {
+      setCopiedCode(true);
+      addToast?.(`Código ${onlineRoom.id} copiado.`, 'success');
+      setTimeout(() => setCopiedCode(false), 1800);
+    }).catch(() => {});
+  };
+
+  /* --- LOCAL VS BOTS --- */
   const endRound = ({ winnerId, winnerName, reason }) => {
     if (!activeRef.current) return;
     activeRef.current = false;
@@ -112,7 +201,6 @@ export const LoteriaGame = ({
 
     const isWin = winnerId === 'player';
     const isDraw = winnerId === 'empate';
-
     if (isWin) {
       onChangeCoins((prev) => prev + scaledReward);
       showCoinFx(`+${scaledReward}`, 'win');
@@ -127,7 +215,6 @@ export const LoteriaGame = ({
       playSfx('lose');
       onRecordGameResult({ won: false, draw: false, xpGain: 15 });
     }
-
     setRoundResult({ winnerId, winnerName, reason });
   };
 
@@ -157,13 +244,10 @@ export const LoteriaGame = ({
       attention: 0.8 + (idx % 3) * 0.07
     }));
 
-    // Call first card immediately
     const firstCard = freshDeck[0];
     const updatedBots = initialBots.map(b => {
       const idxOnBot = b.tabla.findIndex(c => c.id === firstCard.id);
-      if (idxOnBot !== -1 && Math.random() < b.attention) {
-        b.marked.add(idxOnBot);
-      }
+      if (idxOnBot !== -1 && Math.random() < b.attention) b.marked.add(idxOnBot);
       return b;
     });
 
@@ -182,7 +266,6 @@ export const LoteriaGame = ({
 
     timerRef.current = setInterval(() => {
       if (!activeRef.current) return;
-
       if (stepIdx >= freshDeck.length) {
         endRound({
           winnerId: 'empate',
@@ -202,9 +285,7 @@ export const LoteriaGame = ({
       botsSnapshot = botsSnapshot.map((bot) => {
         const nextMarked = new Set(bot.marked);
         const matchIdx = bot.tabla.findIndex(c => c.id === nextCard.id);
-        if (matchIdx !== -1 && Math.random() < bot.attention) {
-          nextMarked.add(matchIdx);
-        }
+        if (matchIdx !== -1 && Math.random() < bot.attention) nextMarked.add(matchIdx);
         if (!botWinner && checkLoteriaWin(nextMarked, winMode)) {
           botWinner = { ...bot, marked: nextMarked };
         }
@@ -226,19 +307,26 @@ export const LoteriaGame = ({
     }, speedCfg.ms);
   };
 
-  const calledCards = deck.slice(0, calledCount);
-  const currentCard = calledCards[calledCards.length - 1] || null;
-  const calledIdSet = new Set(calledCards.map(c => c.id));
-  const playerHasPattern = checkLoteriaWin(markedIndices, winMode);
-
   const handleToggleCell = (cellIdx, card) => {
+    if (isOnline) {
+      if (onlineRoom.phase !== 'playing' || onlineRoom.winner) return;
+      socket.emit('toggleLoteriaMark', { roomId: onlineRoom.id, cellIndex: cellIdx }, (res) => {
+        if (res?.success) playSfx('select');
+        else if (res?.error) {
+          playSfx('error');
+          addToast?.(res.error, 'warning');
+        }
+      });
+      return;
+    }
+
     if (phase !== 'playing') return;
-    if (!calledIdSet.has(card.id)) {
+    const localCalledSet = new Set(deck.slice(0, calledCount).map(c => c.id));
+    if (!localCalledSet.has(card.id)) {
       playSfx('error');
       addToast?.(`Aún no cantan "${card.name}" — ¡espera al cantador!`, 'warning');
       return;
     }
-
     playSfx('select');
     setMarkedIndices((prev) => {
       const next = new Set(prev);
@@ -249,18 +337,33 @@ export const LoteriaGame = ({
   };
 
   const handleClaimLoteria = () => {
+    if (isOnline) {
+      socket.emit('claimLoteriaWin', { roomId: onlineRoom.id }, (res) => {
+        if (res?.success) playSfx('conquian');
+        else if (res?.error) {
+          playSfx('error');
+          addToast?.(res.error, 'warning');
+        }
+      });
+      return;
+    }
+
     if (phase !== 'playing') return;
-    if (!playerHasPattern) {
+    if (!checkLoteriaWin(markedIndices, winMode)) {
       playSfx('error');
       addToast?.(`Te falta completar "${modeCfg.label}" con tus frijolitos.`, 'warning');
       return;
     }
-
     endRound({
       winnerId: 'player',
       winnerName: playerName,
       reason: `¡${playerName} completó "${modeCfg.label}" y gritó ¡LOTERÍA!!`
     });
+  };
+
+  const openLoteriaGuide = () => {
+    if (onOpenGuide) onOpenGuide('loteria');
+    else setRulesOpen(true);
   };
 
   const LoteriaRules = (
@@ -278,11 +381,11 @@ export const LoteriaGame = ({
             <div className="rules-grid">
               <div className="rule-card">
                 <h4>1. Corre y se va corriendo...</h4>
-                <p>El cantador va sacando las <strong>54 cartas tradicionales</strong> con sus versos (¡y voz opcional!). Pon un <strong>frijolito 🫘</strong> tocando las cartas de tu tabla que ya salieron.</p>
+                <p>El cantador va sacando las <strong>54 cartas tradicionales</strong>. Pon un <strong>frijolito 🫘</strong> tocando las cartas de tu tabla que ya salieron.</p>
               </div>
               <div className="rule-card">
-                <h4>2. ¡Grita Lotería!</h4>
-                <p>Cuando formes el patrón elegido (<strong>Línea, 4 Esquinas, Centro o Tabla Llena</strong>), pulsa el botón dorado <strong>¡LOTERÍA!</strong> antes que los bots.</p>
+                <h4>2. Salas Online hasta 8 Jugadores</h4>
+                <p>Juega en salas sincronizadas de hasta <strong>8 personas</strong> o contra bots y grita <strong>¡LOTERÍA!</strong> primero.</p>
               </div>
             </div>
             <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end' }}>
@@ -294,12 +397,91 @@ export const LoteriaGame = ({
     </AnimatePresence>
   );
 
-  if (phase === 'lobby') {
+  if (isOnline && onlineRoom.phase === 'lobby') {
+    const myOnlineTabla = (onlineRoom.players?.[myId]?.tablaIds || []).map(id => CARD_BY_ID[id]).filter(Boolean);
+    const isHost = myId === onlineRoom.hostId;
+    return (
+      <div className="app-container" data-theme={theme} data-table={equippedTable}>
+        <OnlineWaitingRoom
+          room={onlineRoom}
+          myId={myId}
+          onCopyCode={copyOnlineCode}
+          copiedCode={copiedCode}
+          onAddBot={() => socket.emit('addBotToRoom', { roomId: onlineRoom.id, difficulty })}
+          onStartMatch={() => socket.emit('startLoteriaRoom', { roomId: onlineRoom.id, winMode, speedMs: speedCfg.ms }, (res) => {
+            if (!res?.success && res?.error) addToast?.(res.error, 'warning');
+          })}
+          onLeaveRoom={onLeaveRoom}
+          title="🎺 Sala Online de Lotería"
+          extraControls={(
+            <div className="loteria-lobby-grid" style={{ marginTop: '14px' }}>
+              <div>
+                {isHost && (
+                  <>
+                    <div className="section-label">Patrón para Ganar</div>
+                    <div className="bot-count-pills" style={{ marginBottom: '10px' }}>
+                      {LOTERIA_WIN_MODES.map(m => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          className={`bot-count-pill ${winMode === m.id ? 'active' : ''}`}
+                          onClick={() => setWinMode(m.id)}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="section-label">Velocidad del Cantador</div>
+                    <div className="bot-count-pills">
+                      {SPEED_OPTIONS.map(s => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          className={`bot-count-pill ${speedId === s.id ? 'active' : ''}`}
+                          onClick={() => setSpeedId(s.id)}
+                        >
+                          {s.label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+              <div className="loteria-preview-wrap">
+                <div className="loteria-preview-top">
+                  <strong>Tu Tabla</strong>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ padding: '4px 10px', fontSize: '0.8rem' }}
+                    onClick={() => socket.emit('rerollLoteriaTabla', { roomId: onlineRoom.id })}
+                  >
+                    <RefreshCw size={13} /> Cambiar Tabla
+                  </button>
+                </div>
+                <div className="loteria-tabla mini">
+                  {myOnlineTabla.map((c, idx) => (
+                    <div key={`${c.id}-${idx}`} className="loteria-cell preview" style={{ background: c.bg, borderColor: c.accent }}>
+                      <span className="loteria-cell-num" style={{ color: c.accent }}>{c.id}</span>
+                      <span className="loteria-cell-emoji">{c.emoji}</span>
+                      <span className="loteria-cell-name">{c.name}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        />
+      </div>
+    );
+  }
+
+  if (!isOnline && phase === 'lobby') {
     return (
       <div className="app-container" data-theme={theme} data-table={equippedTable}>
         {LoteriaRules}
         <div className="lobby lobby-scrollable">
-          <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="lobby-dashboard glass" style={{ maxWidth: '880px' }}>
+          <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="lobby-dashboard glass" style={{ maxWidth: '900px' }}>
             <div className="lobby-header">
               <div style={{ textAlign: 'left' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -309,13 +491,13 @@ export const LoteriaGame = ({
                   <h1 className="lobby-title" style={{ margin: 0, fontSize: '2rem' }}>🎺 Lotería Mexicana</h1>
                 </div>
                 <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginTop: '6px' }}>
-                  Elige tu tabla de 16 cartas, patrón de victoria y compite contra los bots
+                  54 cartas tradicionales contra bots o en Salas Online hasta 8 jugadores
                 </p>
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <div className="stat-pill coins-pill"><span>🪙</span><strong>{coins}</strong></div>
                 <button className="icon-btn" onClick={onOpenShop}><Palette size={18} color="#fbbf24" /></button>
-                <button className="icon-btn" onClick={() => setRulesOpen(true)}><BookOpen size={18} /></button>
+                <button className="icon-btn" onClick={openLoteriaGuide} title="Guía y Reglas"><BookOpen size={18} /></button>
                 <button className="icon-btn" onClick={onToggleMute}>{muted ? <VolumeX size={18} /> : <Volume2 size={18} />}</button>
                 <button className="icon-btn" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
               </div>
@@ -372,13 +554,9 @@ export const LoteriaGame = ({
                   </button>
                 </div>
 
-                <button
-                  className="btn btn-gold"
-                  style={{ width: '100%', justifyContent: 'center', marginTop: '16px' }}
-                  onClick={startRound}
-                >
+                <button className="btn btn-gold" style={{ width: '100%', justifyContent: 'center', marginTop: '16px' }} onClick={startRound}>
                   <Sparkles size={18} />
-                  ¡Corre y se va! · Apuesta 🪙 {modeCfg.stake} · Premio 🪙 {scaledReward}
+                  ¡Corre y se va! vs Bots · Apuesta 🪙 {modeCfg.stake} · Premio 🪙 {scaledReward}
                 </button>
               </div>
 
@@ -389,21 +567,14 @@ export const LoteriaGame = ({
                     type="button"
                     className="btn btn-ghost"
                     style={{ padding: '5px 10px', fontSize: '0.82rem' }}
-                    onClick={() => {
-                      playSfx('select');
-                      setPlayerTabla(generateLoteriaTabla());
-                    }}
+                    onClick={() => { playSfx('select'); setPlayerTabla(generateLoteriaTabla()); }}
                   >
                     <RefreshCw size={14} /> Cambiar Tabla
                   </button>
                 </div>
                 <div className="loteria-tabla mini">
                   {playerTabla.map((c, idx) => (
-                    <div
-                      key={`${c.id}-${idx}`}
-                      className="loteria-cell preview"
-                      style={{ background: c.bg, borderColor: c.accent }}
-                    >
+                    <div key={`${c.id}-${idx}`} className="loteria-cell preview" style={{ background: c.bg, borderColor: c.accent }}>
                       <span className="loteria-cell-num" style={{ color: c.accent }}>{c.id}</span>
                       <span className="loteria-cell-emoji">{c.emoji}</span>
                       <span className="loteria-cell-name">{c.name}</span>
@@ -412,14 +583,50 @@ export const LoteriaGame = ({
                 </div>
               </div>
             </div>
+
+            {socket && (
+              <div className="section-block" style={{ marginTop: '16px' }}>
+                <OnlineRoomsPanel
+                  socket={socket}
+                  gameType="loteria"
+                  maxPlayersOptions={[2, 4, 6, 8]}
+                  defaultMaxPlayers={8}
+                  onCreateOnlineRoom={handleCreateOnlineRoom}
+                  onJoinOnlineRoom={handleJoinOnlineRoom}
+                  roomInput={roomInput}
+                  onChangeRoomInput={onChangeRoomInput}
+                />
+              </div>
+            )}
           </motion.div>
         </div>
       </div>
     );
   }
 
-  const isWin = roundResult?.winnerId === 'player';
-  const isDraw = roundResult?.winnerId === 'empate';
+  // Active Game Table (Unified Online OR Local)
+  const selfOnline = isOnline ? onlineRoom.players?.[myId] : null;
+  const displayTabla = isOnline
+    ? (selfOnline?.tablaIds || []).map(id => CARD_BY_ID[id]).filter(Boolean)
+    : playerTabla;
+  const displayMarkedSet = isOnline
+    ? new Set(selfOnline?.markedIndices || [])
+    : markedIndices;
+  const displayCalledCards = isOnline
+    ? (onlineRoom.calledIds || []).map(id => CARD_BY_ID[id]).filter(Boolean)
+    : deck.slice(0, calledCount);
+  const displayCalledCount = displayCalledCards.length;
+  const currentCard = displayCalledCards[displayCalledCards.length - 1] || null;
+  const calledIdSet = new Set(displayCalledCards.map(c => c.id));
+  const playerHasPattern = checkLoteriaWin(displayMarkedSet, isOnline ? onlineRoom.winMode : winMode);
+  const displayRivals = isOnline
+    ? Object.values(onlineRoom.players || {}).filter(p => p.id !== myId).map(p => ({ id: p.id, name: p.name, count: p.markedCount || 0, isBot: p.isBot }))
+    : botTables.map(b => ({ id: b.id, name: b.name, count: b.marked.size, isBot: true }));
+
+  const displayFinished = isOnline ? Boolean(onlineRoom.winner) : phase === 'finished';
+  const isWin = isOnline ? onlineRoom.winner === myId : roundResult?.winnerId === 'player';
+  const isDraw = isOnline ? onlineRoom.winner === 'empate' : roundResult?.winnerId === 'empate';
+  const activeReward = isOnline ? onlineRoom.reward : scaledReward;
 
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
@@ -427,18 +634,31 @@ export const LoteriaGame = ({
       <div className="game-table">
         <header className="top-bar glass" style={{ borderRadius: 0 }}>
           <div className="top-bar-left">
-            <button
-              className="btn btn-ghost"
-              style={{ padding: '7px 12px' }}
-              onClick={() => {
-                if (timerRef.current) clearInterval(timerRef.current);
-                activeRef.current = false;
-                stopVoice();
-                setPhase('lobby');
-              }}
-            >
-              <ArrowLeft size={16} /> <span className="hide-xs">Salir</span>
-            </button>
+            {isOnline ? (
+              <button className="btn btn-danger-soft" style={{ padding: '7px 12px' }} onClick={onLeaveRoom}>
+                <LogOut size={16} /> <span className="hide-xs">Salir</span>
+              </button>
+            ) : (
+              <button
+                className="btn btn-ghost"
+                style={{ padding: '7px 12px' }}
+                onClick={() => {
+                  if (timerRef.current) clearInterval(timerRef.current);
+                  if (botClaimTimerRef.current) clearTimeout(botClaimTimerRef.current);
+                  activeRef.current = false;
+                  stopVoice();
+                  setPhase('lobby');
+                }}
+              >
+                <ArrowLeft size={16} /> <span className="hide-xs">Salir</span>
+              </button>
+            )}
+            {isOnline && (
+              <button className="room-code-pill" onClick={copyOnlineCode}>
+                <span>Sala: <strong>{onlineRoom.id}</strong></span>
+                {copiedCode ? <Check size={14} color="#10b981" /> : <Copy size={14} />}
+              </button>
+            )}
             <strong style={{ color: 'var(--gold)' }}>🎺 Lotería • {modeCfg.label}</strong>
             <div className="coin-counter-wrap">
               <div className="stat-pill coins-pill"><span>🪙</span><strong>{coins}</strong></div>
@@ -459,38 +679,57 @@ export const LoteriaGame = ({
           </div>
 
           <div className="top-bar-right">
-            <span className="count-chip score-chip">Cartas: {calledCount} / 54</span>
+            <span className="count-chip score-chip">Cartas: {displayCalledCount} / 54</span>
             <button className="icon-btn" onClick={onOpenShop}><Palette size={17} color="#fbbf24" /></button>
-            <button className="icon-btn" onClick={() => setRulesOpen(true)}><BookOpen size={17} /></button>
+            <button className="icon-btn" onClick={openLoteriaGuide}><BookOpen size={17} /></button>
             <button className="icon-btn" onClick={onToggleMute}>{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
             <button className="icon-btn" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
           </div>
         </header>
 
         <AnimatePresence>
-          {phase === 'finished' && roundResult && (
+          {displayFinished && (
             <motion.div className="modal-backdrop gameover-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
               <motion.div className="modal-card glass gameover-card" initial={{ scale: 0.9 }} animate={{ scale: 1 }}>
                 <div className="gameover-badge"><Trophy size={40} color={isWin ? '#fbbf24' : '#94a3b8'} /></div>
                 <h1 style={{ fontSize: '2.4rem', color: isWin ? '#10b981' : isDraw ? '#eab308' : '#ef4444' }}>
                   {isWin ? '¡LOTERÍA!' : isDraw ? 'EMPATE' : 'TE GANARON'}
                 </h1>
-                <p style={{ color: 'var(--text-muted)', marginBottom: '16px' }}>{roundResult.reason}</p>
+                <p style={{ color: 'var(--text-muted)', marginBottom: '16px' }}>
+                  {isOnline ? onlineRoom.winReason : roundResult?.reason}
+                </p>
                 <div className="gameover-rewards">
                   <div className="reward-box">
                     <span className="reward-label">Monedas</span>
                     <strong style={{ color: isWin ? '#fbbf24' : isDraw ? '#eab308' : '#f87171' }}>
-                      🪙 {isWin ? `+${scaledReward}` : isDraw ? `+${modeCfg.stake}` : `-${modeCfg.stake}`}
+                      🪙 {isOnline
+                        ? (isWin ? `+${onlineRoom.reward}` : isDraw ? `+${onlineRoom.stake}` : '0')
+                        : (isWin ? `+${scaledReward}` : isDraw ? `+${modeCfg.stake}` : `-${modeCfg.stake}`)}
                     </strong>
                   </div>
                   <div className="reward-box">
                     <span className="reward-label">Experiencia</span>
-                    <strong style={{ color: '#60a5fa' }}>✨ +{isWin ? scaledXp : 15} XP</strong>
+                    <strong style={{ color: '#60a5fa' }}>
+                      ✨ +{isOnline ? (isWin ? onlineRoom.xpWin : onlineRoom.xpLoss) : (isWin ? scaledXp : 15)} XP
+                    </strong>
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '18px' }}>
-                  <button className="btn btn-gold" onClick={startRound}><RotateCcw size={16} /> Jugar Otra</button>
-                  <button className="btn btn-ghost" onClick={() => setPhase('lobby')}>Cambiar Tabla</button>
+                  {isOnline ? (
+                    <>
+                      {myId === onlineRoom.hostId && (
+                        <button className="btn btn-gold" onClick={() => socket.emit('startLoteriaRoom', { roomId: onlineRoom.id })}>
+                          <RotateCcw size={16} /> Jugar Otra
+                        </button>
+                      )}
+                      <button className="btn btn-ghost" onClick={onLeaveRoom}>Salir de Sala</button>
+                    </>
+                  ) : (
+                    <>
+                      <button className="btn btn-gold" onClick={startRound}><RotateCcw size={16} /> Jugar Otra</button>
+                      <button className="btn btn-ghost" onClick={() => setPhase('lobby')}>Cambiar Tabla</button>
+                    </>
+                  )}
                 </div>
               </motion.div>
             </motion.div>
@@ -498,12 +737,11 @@ export const LoteriaGame = ({
         </AnimatePresence>
 
         <div className="loteria-layout">
-          {/* LEFT: CANTADOR + BOTS */}
           <div className="loteria-sidebar">
             <div className="loteria-caller glass">
               <div className="siete-zone-header" style={{ width: '100%' }}>
                 <span>🎺 Cantador</span>
-                <span className="count-chip">Quedan {54 - calledCount}</span>
+                <span className="count-chip">Quedan {54 - displayCalledCount}</span>
               </div>
 
               {currentCard && (
@@ -521,9 +759,9 @@ export const LoteriaGame = ({
                 </motion.div>
               )}
 
-              {calledCards.length > 1 && (
+              {displayCalledCards.length > 1 && (
                 <div className="loteria-history">
-                  {calledCards.slice(-7, -1).reverse().map((c) => (
+                  {displayCalledCards.slice(-7, -1).reverse().map((c) => (
                     <span key={c.id} className="loteria-hist-pill" title={c.name}>
                       {c.emoji} {c.name}
                     </span>
@@ -535,27 +773,26 @@ export const LoteriaGame = ({
             <div className="loteria-bots-panel glass">
               <div className="siete-zone-header">
                 <span><Bot size={15} /> Rivales en Mesa</span>
-                <span className="count-chip">{botCount} bots</span>
+                <span className="count-chip">{displayRivals.length}</span>
               </div>
-              {botTables.map((bot) => (
-                <div key={bot.id} className="loteria-bot-row">
-                  <span>🤖 {bot.name}</span>
-                  <span className="count-chip score-chip">{bot.marked.size} / 16 🫘</span>
+              {displayRivals.map((rv) => (
+                <div key={rv.id} className="loteria-bot-row">
+                  <span>{rv.isBot ? '🤖' : '👤'} {rv.name}</span>
+                  <span className="count-chip score-chip">{rv.count} / 16 🫘</span>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* RIGHT: INTERACTIVE PLAYER TABLA */}
           <div className="loteria-main glass">
             <div className="siete-zone-header">
               <span>🙋 Tabla de {playerName} — Toca las cartas cantadas</span>
-              <span className="count-chip selected-chip">{markedIndices.size} / 16 🫘</span>
+              <span className="count-chip selected-chip">{displayMarkedSet.size} / 16 🫘</span>
             </div>
 
             <div className="loteria-tabla">
-              {playerTabla.map((c, idx) => {
-                const isMarked = markedIndices.has(idx);
+              {displayTabla.map((c, idx) => {
+                const isMarked = displayMarkedSet.has(idx);
                 const isCalled = calledIdSet.has(c.id);
                 return (
                   <button
@@ -583,7 +820,7 @@ export const LoteriaGame = ({
                 onClick={handleClaimLoteria}
               >
                 <Coins size={18} />
-                🎺 ¡GRITAR LOTERÍA! (+🪙 {scaledReward})
+                🎺 ¡GRITAR LOTERÍA! (+🪙 {activeReward})
               </button>
             </div>
           </div>

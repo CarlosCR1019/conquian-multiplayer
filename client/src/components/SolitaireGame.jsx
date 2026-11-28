@@ -33,6 +33,7 @@ export const SolitaireGame = ({
   onChangeCoins,
   onRecordGameResult,
   onOpenShop,
+  onOpenGuide,
   onBackToHub,
   equippedBack = 'classic',
   equippedTable = 'emerald',
@@ -323,7 +324,7 @@ export const SolitaireGame = ({
               <RotateCcw size={15} /> Reiniciar
             </button>
             <button className="icon-btn" onClick={onOpenShop}><Palette size={17} color="#fbbf24" /></button>
-            <button className="icon-btn" onClick={() => setRulesOpen(true)}><BookOpen size={17} /></button>
+            <button className="icon-btn" onClick={() => (onOpenGuide ? onOpenGuide('solitaire') : setRulesOpen(true))}><BookOpen size={17} /></button>
             <button className="icon-btn" onClick={onToggleMute}>{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
             <button className="icon-btn" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
           </div>

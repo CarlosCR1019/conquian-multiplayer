@@ -36,6 +36,10 @@ import { SolitaireGame } from './components/SolitaireGame';
 import { HiLoGame } from './components/HiLoGame';
 import { DominoGame } from './components/DominoGame';
 import { LoteriaGame } from './components/LoteriaGame';
+import { BurroCastigadoGame } from './components/BurroCastigadoGame';
+import { GameGuideModal } from './components/GameGuideModal';
+import { GuidesCenter } from './components/GuidesCenter';
+import { GAME_GUIDES } from './data/gameGuides';
 import { ShopModal } from './components/ShopModal';
 import {
   ConfirmModal,
@@ -80,7 +84,18 @@ const getCardRotation = (cardId) => {
 };
 
 function App() {
-  const [activeGame, setActiveGame] = useState('hub');
+  const initialGuiaParam = (() => {
+    try {
+      const p = new URLSearchParams(window.location.search).get('guia');
+      return p && GAME_GUIDES[p] ? p : null;
+    } catch {
+      return null;
+    }
+  })();
+
+  const [activeGame, setActiveGame] = useState(initialGuiaParam ? 'guides' : 'hub');
+  const [guideFocusId, setGuideFocusId] = useState(initialGuiaParam || 'conquian');
+  const [guideModalGameId, setGuideModalGameId] = useState(null);
   const [room, setRoom] = useState(null);
   const [myId, setMyId] = useState(() => socket.id || '');
   const [playerName, setPlayerName] = useState(() => localStorage.getItem('conquian_username') || '');
@@ -416,19 +431,23 @@ function App() {
     }
   }, []);
 
-  const createRoom = () => {
+  const createRoom = ({ maxPlayers = 2, isPublic = true } = {}) => {
     if (!playerName) return addToast('Ingresa tu nombre primero.', 'warning');
     const roomId = Math.random().toString(36).substring(2, 6).toUpperCase();
-    socket.emit('createRoom', { roomId, playerName, isBotMatch: false, gameMode, playerToken }, (res) => {
-      if (res?.success) {
-        localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: false }));
-        setRoom(res.room);
-        setActiveGame('conquian');
-        addToast(`Sala ${roomId} creada. ¡Comparte el código!`, 'success');
-      } else {
-        addToast(res?.error || 'No se pudo crear la sala.', 'error');
+    socket.emit(
+      'createRoom',
+      { roomId, playerName, isBotMatch: false, maxPlayers, isPublic, gameMode, playerToken },
+      (res) => {
+        if (res?.success) {
+          localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: false }));
+          setRoom(res.room);
+          setActiveGame('conquian');
+          addToast(`Sala ${roomId} (${maxPlayers}P) creada. ¡Comparte el código!`, 'success');
+        } else {
+          addToast(res?.error || 'No se pudo crear la sala.', 'error');
+        }
       }
-    });
+    );
   };
 
   const createBotMatch = () => {
@@ -452,9 +471,9 @@ function App() {
     );
   };
 
-  const joinRoom = () => {
+  const joinRoom = (codeParam) => {
     if (!playerName) return addToast('Ingresa tu nombre primero.', 'warning');
-    const cleanCode = roomInput.trim().toUpperCase();
+    const cleanCode = (typeof codeParam === 'string' ? codeParam : roomInput).trim().toUpperCase();
     if (!cleanCode) return addToast('Ingresa el código de la sala.', 'warning');
     socket.emit('joinRoom', { roomId: cleanCode, playerName, playerToken }, (res) => {
       if (res?.success) {
@@ -482,7 +501,7 @@ function App() {
 
   const leaveRoom = () => {
     const myPlayer = effectiveMyId ? room?.players?.[effectiveMyId] : null;
-    const isGameStarted = (myPlayer?.hand?.length > 0 || room?.table?.length > 0 || room?.tableCards?.length > 0) && !room?.winner;
+    const isGameStarted = room?.phase !== 'lobby' && (myPlayer?.hand?.length > 0 || room?.table?.length > 0 || room?.tableCards?.length > 0) && !room?.winner;
     if (isGameStarted) {
       setConfirmState({
         open: true,
@@ -864,6 +883,15 @@ function App() {
     <>
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       <RulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} />
+      <GameGuideModal
+        gameId={guideModalGameId}
+        open={Boolean(guideModalGameId)}
+        onClose={() => setGuideModalGameId(null)}
+        onOpenFullGuide={(id) => {
+          setGuideFocusId(id);
+          setActiveGame('guides');
+        }}
+      />
       <ShopModal
         open={shopOpen}
         onClose={() => setShopOpen(false)}
@@ -883,8 +911,20 @@ function App() {
         onCancel={() => setConfirmState({ open: false })}
       />
 
-      {(!playerName || (activeGame === 'hub' && !room)) ? (
+      {(activeGame === 'guides' && !room) ? (
+        <GuidesCenter
+          initialGameId={guideFocusId}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onBackToHub={() => setActiveGame('hub')}
+          onPlayGame={(id) => {
+            playSfx('select');
+            setActiveGame(id);
+          }}
+        />
+      ) : (!playerName || (activeGame === 'hub' && !room)) ? (
         <GameHub
+          socket={socket}
           playerName={playerName}
           onSaveName={handleSaveName}
           theme={theme}
@@ -894,9 +934,17 @@ function App() {
           coins={coins}
           stats={stats}
           xp={xp}
+          roomInput={roomInput}
+          onChangeRoomInput={setRoomInput}
+          onJoinOnlineRoom={joinRoom}
           onSelectGame={(gameId) => {
             playSfx('select');
             setActiveGame(gameId);
+          }}
+          onOpenGuide={(id) => setGuideModalGameId(id)}
+          onOpenGuidesCenter={(id) => {
+            setGuideFocusId(id || 'conquian');
+            setActiveGame('guides');
           }}
           onOpenShop={() => setShopOpen(true)}
           equippedTable={equippedTable}
@@ -904,7 +952,7 @@ function App() {
       ) : (room?.gameType === 'escoba' || (activeGame === 'escoba' && !room)) ? (
         <EscobaGame
           socket={socket}
-          myId={myId}
+          myId={effectiveMyId}
           playerName={playerName}
           playerToken={playerToken}
           room={room}
@@ -920,6 +968,7 @@ function App() {
           roomInput={roomInput}
           onChangeRoomInput={setRoomInput}
           onOpenShop={() => setShopOpen(true)}
+          onOpenGuide={(id) => setGuideModalGameId(id)}
           onBackToHub={() => setActiveGame('hub')}
           equippedBack={equippedBack}
           equippedTable={equippedTable}
@@ -932,9 +981,14 @@ function App() {
           onLeaveRoom={leaveRoom}
           xpSnapshot={xpSnapshot}
         />
-      ) : (activeGame === 'brisca' && !room) ? (
+      ) : (room?.gameType === 'brisca' || (activeGame === 'brisca' && !room)) ? (
         <BriscaGame
+          socket={socket}
+          myId={effectiveMyId}
           playerName={playerName}
+          playerToken={playerToken}
+          onlineRoom={room?.gameType === 'brisca' ? room : null}
+          setRoom={setRoom}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           muted={muted}
@@ -944,8 +998,12 @@ function App() {
           onRecordGameResult={handleRecordGameResult}
           difficulty={difficulty}
           onSelectDifficulty={setDifficulty}
+          roomInput={roomInput}
+          onChangeRoomInput={setRoomInput}
           onOpenShop={() => setShopOpen(true)}
+          onOpenGuide={(id) => setGuideModalGameId(id)}
           onBackToHub={() => setActiveGame('hub')}
+          onLeaveRoom={leaveRoom}
           equippedBack={equippedBack}
           equippedTable={equippedTable}
           addToast={addToast}
@@ -961,6 +1019,21 @@ function App() {
           onChangeCoins={setCoins}
           onRecordGameResult={handleRecordGameResult}
           onOpenShop={() => setShopOpen(true)}
+          onOpenGuide={(id) => setGuideModalGameId(id)}
+          onBackToHub={() => setActiveGame('hub')}
+          equippedBack={equippedBack}
+          equippedTable={equippedTable}
+          addToast={addToast}
+        />
+      ) : (activeGame === 'burro' && !room) ? (
+        <BurroCastigadoGame
+          playerName={playerName}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onOpenShop={() => setShopOpen(true)}
+          onOpenGuide={(id) => setGuideModalGameId(id)}
           onBackToHub={() => setActiveGame('hub')}
           equippedBack={equippedBack}
           equippedTable={equippedTable}
@@ -977,14 +1050,20 @@ function App() {
           onChangeCoins={setCoins}
           onRecordGameResult={handleRecordGameResult}
           onOpenShop={() => setShopOpen(true)}
+          onOpenGuide={(id) => setGuideModalGameId(id)}
           onBackToHub={() => setActiveGame('hub')}
           equippedBack={equippedBack}
           equippedTable={equippedTable}
           addToast={addToast}
         />
-      ) : (activeGame === 'poker' && !room) ? (
+      ) : (room?.gameType === 'poker' || (activeGame === 'poker' && !room)) ? (
         <TexasHoldemGame
+          socket={socket}
+          myId={effectiveMyId}
           playerName={playerName}
+          playerToken={playerToken}
+          onlineRoom={room?.gameType === 'poker' ? room : null}
+          setRoom={setRoom}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           muted={muted}
@@ -994,8 +1073,12 @@ function App() {
           onRecordGameResult={handleRecordGameResult}
           difficulty={difficulty}
           onSelectDifficulty={setDifficulty}
+          roomInput={roomInput}
+          onChangeRoomInput={setRoomInput}
           onOpenShop={() => setShopOpen(true)}
+          onOpenGuide={(id) => setGuideModalGameId(id)}
           onBackToHub={() => setActiveGame('hub')}
+          onLeaveRoom={leaveRoom}
           equippedBack={equippedBack}
           equippedTable={equippedTable}
           addToast={addToast}
@@ -1010,6 +1093,7 @@ function App() {
           onChangeCoins={setCoins}
           onRecordGameResult={handleRecordGameResult}
           onOpenShop={() => setShopOpen(true)}
+          onOpenGuide={(id) => setGuideModalGameId(id)}
           onBackToHub={() => setActiveGame('hub')}
           equippedBack={equippedBack}
           equippedTable={equippedTable}
@@ -1025,6 +1109,7 @@ function App() {
           onChangeCoins={setCoins}
           onRecordGameResult={handleRecordGameResult}
           onOpenShop={() => setShopOpen(true)}
+          onOpenGuide={(id) => setGuideModalGameId(id)}
           onBackToHub={() => setActiveGame('hub')}
           equippedBack={equippedBack}
           equippedTable={equippedTable}
@@ -1040,14 +1125,20 @@ function App() {
           onChangeCoins={setCoins}
           onRecordGameResult={handleRecordGameResult}
           onOpenShop={() => setShopOpen(true)}
+          onOpenGuide={(id) => setGuideModalGameId(id)}
           onBackToHub={() => setActiveGame('hub')}
           equippedBack={equippedBack}
           equippedTable={equippedTable}
           addToast={addToast}
         />
-      ) : (activeGame === 'domino' && !room) ? (
+      ) : (room?.gameType === 'domino' || (activeGame === 'domino' && !room)) ? (
         <DominoGame
+          socket={socket}
+          myId={effectiveMyId}
           playerName={playerName}
+          playerToken={playerToken}
+          onlineRoom={room?.gameType === 'domino' ? room : null}
+          setRoom={setRoom}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           muted={muted}
@@ -1057,14 +1148,23 @@ function App() {
           onRecordGameResult={handleRecordGameResult}
           difficulty={difficulty}
           onSelectDifficulty={setDifficulty}
+          roomInput={roomInput}
+          onChangeRoomInput={setRoomInput}
           onOpenShop={() => setShopOpen(true)}
+          onOpenGuide={(id) => setGuideModalGameId(id)}
           onBackToHub={() => setActiveGame('hub')}
+          onLeaveRoom={leaveRoom}
           equippedTable={equippedTable}
           addToast={addToast}
         />
-      ) : (activeGame === 'loteria' && !room) ? (
+      ) : (room?.gameType === 'loteria' || (activeGame === 'loteria' && !room)) ? (
         <LoteriaGame
+          socket={socket}
+          myId={effectiveMyId}
           playerName={playerName}
+          playerToken={playerToken}
+          onlineRoom={room?.gameType === 'loteria' ? room : null}
+          setRoom={setRoom}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           muted={muted}
@@ -1072,13 +1172,19 @@ function App() {
           coins={coins}
           onChangeCoins={setCoins}
           onRecordGameResult={handleRecordGameResult}
+          difficulty={difficulty}
+          roomInput={roomInput}
+          onChangeRoomInput={setRoomInput}
           onOpenShop={() => setShopOpen(true)}
+          onOpenGuide={(id) => setGuideModalGameId(id)}
           onBackToHub={() => setActiveGame('hub')}
+          onLeaveRoom={leaveRoom}
           equippedTable={equippedTable}
           addToast={addToast}
         />
       ) : !room ? (
         <Lobby
+          socket={socket}
           playerName={playerName}
           onSaveName={handleSaveName}
           theme={theme}
@@ -1099,7 +1205,7 @@ function App() {
           onCreateBotMatch={createBotMatch}
           onCreateRoom={createRoom}
           onJoinRoom={joinRoom}
-          onOpenRules={() => setRulesOpen(true)}
+          onOpenRules={() => setGuideModalGameId('conquian')}
           onOpenShop={() => setShopOpen(true)}
           onBackToHub={() => setActiveGame('hub')}
           equippedTable={equippedTable}
@@ -1162,7 +1268,7 @@ function App() {
                 <button className="icon-btn" onClick={() => setShopOpen(true)} title="Taller de Reversos y Tapetes">
                   <Palette size={17} color="#fbbf24" />
                 </button>
-                <button className="icon-btn" onClick={() => setRulesOpen(true)} title="Reglas del Conquián">
+                <button className="icon-btn" onClick={() => setGuideModalGameId('conquian')} title="Guía y Reglas del Conquián">
                   <BookOpen size={17} />
                 </button>
                 <button className="icon-btn" onClick={handleToggleMute} title={muted ? 'Activar Sonido' : 'Silenciar'}>
@@ -1176,15 +1282,26 @@ function App() {
                   {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
                 </button>
 
+                {room.phase === 'lobby' && effectiveMyId === room.hostId && Object.keys(room.players).length < (room.maxPlayers || 2) && (
+                  <button
+                    type="button"
+                    className="btn btn-amber"
+                    onClick={() => socket.emit('addBotToRoom', { roomId: room.id, difficulty })}
+                    style={{ padding: '8px 12px', fontSize: '0.84rem' }}
+                  >
+                    <Bot size={15} /> + Agregar Bot ({Object.keys(room.players).length}/{room.maxPlayers || 2})
+                  </button>
+                )}
+
                 <button
                   className="btn btn-gold"
                   onClick={dealCards}
-                  disabled={Object.keys(room.players).length < 2 && !room.isBotMatch}
+                  disabled={Object.keys(room.players).length < 2}
                   style={{
                     padding: '8px 14px',
                     fontSize: '0.88rem',
-                    opacity: Object.keys(room.players).length < 2 && !room.isBotMatch ? 0.5 : 1,
-                    cursor: Object.keys(room.players).length < 2 && !room.isBotMatch ? 'not-allowed' : 'pointer'
+                    opacity: Object.keys(room.players).length < 2 ? 0.5 : 1,
+                    cursor: Object.keys(room.players).length < 2 ? 'not-allowed' : 'pointer'
                   }}
                 >
                   <Swords size={16} />

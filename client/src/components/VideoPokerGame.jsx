@@ -33,6 +33,7 @@ export const VideoPokerGame = ({
   onChangeCoins,
   onRecordGameResult,
   onOpenShop,
+  onOpenGuide,
   onBackToHub,
   equippedBack = 'classic',
   equippedTable = 'emerald',
@@ -148,7 +149,7 @@ export const VideoPokerGame = ({
 
           <div className="top-bar-right">
             <button className="icon-btn" onClick={onOpenShop}><Palette size={17} color="#fbbf24" /></button>
-            <button className="icon-btn" onClick={() => setRulesOpen(true)}><BookOpen size={17} /></button>
+            <button className="icon-btn" onClick={() => (onOpenGuide ? onOpenGuide('videopoker') : setRulesOpen(true))}><BookOpen size={17} /></button>
             <button className="icon-btn" onClick={onToggleMute}>{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
             <button className="icon-btn" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
           </div>
