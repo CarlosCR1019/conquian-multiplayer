@@ -19,7 +19,8 @@ import {
   Swords,
   Trophy,
   Volume2,
-  VolumeX
+  VolumeX,
+  Zap
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { playSfx, isMuted as getInitialMuted, toggleMute as toggleAudioMute } from './audio';
@@ -725,7 +726,13 @@ function App() {
   }, [room, isMyTurn, myTableCardsList, me?.hand, topDiscard]);
 
   const singleExtendCandidate = useMemo(() => {
-    if (!room || !isMyTurn || room.mustDiscard || selectedTableCards.length > 0) return null;
+    if (!room || !isMyTurn || selectedTableCards.length > 0) return null;
+    if (room.mustDiscard) {
+      if (selectedHandCards.length === 1 && !selectedDiscard) {
+        return { card: selectedHandCards[0], fromZone: 'hand' };
+      }
+      return null;
+    }
     if (selectedHandCards.length === 1 && !selectedDiscard) {
       return { card: selectedHandCards[0], fromZone: 'hand' };
     }
@@ -735,14 +742,54 @@ function App() {
     return null;
   }, [room, isMyTurn, selectedHandCards, selectedDiscard, selectedTableCards.length, topDiscard]);
 
-  const matchingExtendIdx = useMemo(() => {
+  const canTargetGroupWithCandidate = useCallback((group, candidate) => {
+    if (!candidate || !room || !effectiveMyId) return false;
+    const isOwn = group.ownerId === effectiveMyId;
+    if (room.gameMode === 'classic') {
+      if (room.mustDiscard) {
+        if (isOwn || candidate.fromZone !== 'hand') return false;
+      } else if (!isOwn && candidate.fromZone !== 'discard') {
+        return false;
+      }
+      return canExtendMeld(group.cards, candidate.card).valid;
+    }
+    return !room.mustDiscard || !isOwn;
+  }, [room, effectiveMyId]);
+
+  const matchingOwnExtendIdx = useMemo(() => {
     if (!singleExtendCandidate || !room?.table || !effectiveMyId) return -1;
-    return room.table.findIndex((group) => {
-      if (room.gameMode === 'classic' && group.ownerId !== effectiveMyId) return false;
-      if (room.gameMode === 'sandbox') return group.ownerId === effectiveMyId;
-      return canExtendMeld(group.cards, singleExtendCandidate.card).valid;
-    });
-  }, [singleExtendCandidate, room, effectiveMyId]);
+    return room.table.findIndex(
+      (group) => group.ownerId === effectiveMyId && canTargetGroupWithCandidate(group, singleExtendCandidate)
+    );
+  }, [singleExtendCandidate, room?.table, effectiveMyId, canTargetGroupWithCandidate]);
+
+  const oppForceCandidate = useMemo(() => {
+    if (singleExtendCandidate) return singleExtendCandidate;
+    if (
+      room &&
+      isMyTurn &&
+      !room.mustDiscard &&
+      selectedHandCards.length === 0 &&
+      selectedTableCards.length === 0 &&
+      topDiscard
+    ) {
+      return { card: topDiscard, fromZone: 'discard' };
+    }
+    return null;
+  }, [singleExtendCandidate, room, isMyTurn, selectedHandCards.length, selectedTableCards.length, topDiscard]);
+
+  const matchingOppForce = useMemo(() => {
+    if (!oppForceCandidate || !room?.table || !effectiveMyId) return null;
+    const idx = room.table.findIndex(
+      (group) => group.ownerId !== effectiveMyId && canTargetGroupWithCandidate(group, oppForceCandidate)
+    );
+    if (idx === -1) return null;
+    const group = room.table[idx];
+    return {
+      idx,
+      ownerName: room.players?.[group.ownerId]?.name || 'Rival'
+    };
+  }, [oppForceCandidate, room?.table, room?.players, effectiveMyId, canTargetGroupWithCandidate]);
 
   const myTableCount = myTableCardsList.length;
 
@@ -813,14 +860,15 @@ function App() {
     );
   };
 
-  const handleExtendMeld = (targetIdx) => {
-    if (!room || !singleExtendCandidate) return;
+  const handleExtendMeld = (targetIdx, candidateOverride = null) => {
+    const candidate = candidateOverride || singleExtendCandidate;
+    if (!room || !candidate) return;
     socket.emit(
       'extendMeld',
       {
         roomId: room.id,
-        cardId: singleExtendCandidate.card.id,
-        fromZone: singleExtendCandidate.fromZone,
+        cardId: candidate.card.id,
+        fromZone: candidate.fromZone,
         targetTableIdx: targetIdx
       },
       (res) => {
@@ -1329,7 +1377,7 @@ function App() {
                     className={`turn-pill ${isMyTurn ? 'my-turn' : 'opp-turn'}`}
                   >
                     {isMyTurn
-                      ? (room.mustDiscard ? '⚠️ Descarta 1 carta' : '✅ TU TURNO')
+                      ? (room.mustDiscard ? '⚠️ Descarta 1 carta (o fuerza al rival)' : '✅ TU TURNO')
                       : (room.aiThinking ? `🤖 ${room.players?.[room.currentTurn]?.name || 'IA'}...` : '⏳ Turno rival')}
                   </motion.span>
                 )}
@@ -1498,30 +1546,44 @@ function App() {
 
                         {oppMelds.length > 0 && (
                           <div className="opponent-melds">
-                            {oppMelds.map((group) => (
-                              <div
-                                key={`opp-meld-${group.tableIdx}`}
-                                className={`meld-group opp-meld ${dragOverZone === `table-${group.tableIdx}` ? 'drop-active' : ''}`}
-                                onDragOver={(e) => handleDragOver(e, `table-${group.tableIdx}`)}
-                                onDragLeave={handleDragLeave}
-                                onDrop={(e) => handleDrop(e, `table-${group.tableIdx}`)}
-                              >
-                                <span className="meld-tag">
-                                  {group.type === 'tercia' ? 'Tercia' : group.type === 'corrida' ? 'Corrida' : 'Grupo'}
-                                </span>
-                                <div className="meld-cards-row">
-                                  {group.cards.map((card) => (
-                                    <PlayingCard
-                                      key={card.id}
-                                      card={card}
-                                      compact={opponents.length === 1}
-                                      mini={opponents.length > 1}
-                                      onDragStart={(e) => handleDragStart(e, card, `table-${group.tableIdx}`)}
-                                    />
-                                  ))}
+                            {oppMelds.map((group) => {
+                              const canForceThis = canTargetGroupWithCandidate(group, oppForceCandidate);
+                              return (
+                                <div
+                                  key={`opp-meld-${group.tableIdx}`}
+                                  className={`meld-group opp-meld ${canForceThis ? 'meld-forceable' : ''} ${dragOverZone === `table-${group.tableIdx}` ? 'drop-active' : ''}`}
+                                  onDragOver={(e) => handleDragOver(e, `table-${group.tableIdx}`)}
+                                  onDragLeave={handleDragLeave}
+                                  onDrop={(e) => handleDrop(e, `table-${group.tableIdx}`)}
+                                >
+                                  <div className="meld-top-row">
+                                    <span className="meld-tag">
+                                      {group.type === 'tercia' ? 'Tercia' : group.type === 'corrida' ? 'Corrida' : 'Grupo'}
+                                    </span>
+                                    {canForceThis && (
+                                      <button
+                                        className="extend-mini-btn force-mini-btn"
+                                        onClick={() => handleExtendMeld(group.tableIdx, oppForceCandidate)}
+                                        title={`Forzar carta en este juego de ${opp.name} (deberá descartar)`}
+                                      >
+                                        <Zap size={12} /> Forzar
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="meld-cards-row">
+                                    {group.cards.map((card) => (
+                                      <PlayingCard
+                                        key={card.id}
+                                        card={card}
+                                        compact={opponents.length === 1}
+                                        mini={opponents.length > 1}
+                                        onDragStart={(e) => handleDragStart(e, card, `table-${group.tableIdx}`)}
+                                      />
+                                    ))}
+                                  </div>
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -1657,10 +1719,7 @@ function App() {
                   <div className="melds-list">
                     {myTableGroups.map((group) => {
                       const idx = group.tableIdx;
-                      const canExtendThis = singleExtendCandidate && (
-                        room.gameMode === 'sandbox' ||
-                        canExtendMeld(group.cards, singleExtendCandidate.card).valid
-                      );
+                      const canExtendThis = canTargetGroupWithCandidate(group, singleExtendCandidate);
                       return (
                         <motion.div
                           layout
@@ -1733,9 +1792,19 @@ function App() {
                     : 'Bajar Juego'}
                 </button>
 
-                {matchingExtendIdx !== -1 && (
-                  <button className="btn btn-gold" onClick={() => handleExtendMeld(matchingExtendIdx)}>
+                {matchingOwnExtendIdx !== -1 && (
+                  <button className="btn btn-gold" onClick={() => handleExtendMeld(matchingOwnExtendIdx)}>
                     <Plus size={16} /> Añadir a Mi Juego
+                  </button>
+                )}
+
+                {matchingOppForce && (
+                  <button
+                    className="btn btn-amber pulse-btn"
+                    onClick={() => handleExtendMeld(matchingOppForce.idx, oppForceCandidate)}
+                    title="Mete esta carta en el juego de tu rival para obligarlo a descartar"
+                  >
+                    <Zap size={16} /> Forzar en {matchingOppForce.ownerName}
                   </button>
                 )}
 

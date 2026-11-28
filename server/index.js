@@ -12,6 +12,7 @@ const {
   canDeclareConquian,
   validateTableRemeld,
   chooseExchangeCard,
+  pickCardToDiscard,
   planAITurn
 } = require('./gameLogic');
 const {
@@ -265,12 +266,208 @@ const advanceTurn = (room, actorId, customAction) => {
   }
 };
 
+const runForcedBotDiscard = (roomId, botId) => {
+  const initialRoom = rooms[roomId];
+  if (!initialRoom || initialRoom.phase !== 'playing' || initialRoom.winner) return;
+  if (initialRoom.currentTurn !== botId || !initialRoom.mustDiscard) return;
+  if (!botId || !botId.startsWith('bot_') || !initialRoom.players[botId]) return;
+
+  const currentGameId = initialRoom.gameId;
+  const expectedTurnNumber = initialRoom.turnNumber || 1;
+  initialRoom.aiThinking = true;
+
+  setTimeout(() => {
+    const room = rooms[roomId];
+    if (
+      !room ||
+      room.phase !== 'playing' ||
+      room.winner ||
+      room.gameId !== currentGameId ||
+      room.currentTurn !== botId ||
+      !room.mustDiscard ||
+      (room.turnNumber || 1) !== expectedTurnNumber
+    ) {
+      return;
+    }
+
+    const bot = room.players[botId];
+    if (!bot) return;
+
+    room.aiThinking = false;
+    room.emptyPasses = 0;
+
+    if (bot.hand.length > 0) {
+      const difficulty = room.difficulty || 'medium';
+      const discard = pickCardToDiscard(botId, room, bot.hand, difficulty) || bot.hand[0];
+      bot.hand = bot.hand.filter(c => c.id !== discard.id);
+      room.discard.push(discard);
+      advanceTurn(room, botId, {
+        id: Date.now(),
+        type: 'discard',
+        actorId: botId,
+        text: `${bot.name} fue forzado y descartó ${discard.value} de ${discard.suit}`
+      });
+    } else {
+      advanceTurn(room, botId, {
+        id: Date.now(),
+        type: 'pass',
+        actorId: botId,
+        text: `${bot.name} completó jugada forzada`
+      });
+    }
+
+    if (room.winner) {
+      logEvent('match_winner', { roomId, gameType: 'conquian', winnerId: room.winner });
+    }
+    emitRoomState(roomId);
+
+    if (!room.winner && room.currentTurn && room.currentTurn.startsWith('bot_')) {
+      setTimeout(() => runAITurn(roomId), 450);
+    }
+  }, 700);
+};
+
+const applyExtendOrForceMeld = (room, actorId, { cardId, fromZone = 'hand', targetTableIdx }) => {
+  if (!room || room.phase !== 'playing' || room.winner) {
+    return { success: false, error: 'La partida no está activa.' };
+  }
+  if (room.currentTurn !== actorId && room.gameMode === 'classic') {
+    return { success: false, error: '¡Espera tu turno!' };
+  }
+
+  const player = room.players[actorId];
+  const group = room.table[targetTableIdx];
+  if (!player || !group) {
+    return { success: false, error: 'Grupo no encontrado en la mesa.' };
+  }
+
+  const isOwnGroup = group.ownerId === actorId;
+
+  if (room.gameMode === 'classic') {
+    if (isOwnGroup && room.mustDiscard) {
+      return {
+        success: false,
+        error: 'Debes descartar 1 carta al Pozo (o forzarla al juego de un rival si encaja).'
+      };
+    }
+    if (!isOwnGroup) {
+      if (room.mustDiscard && fromZone !== 'hand') {
+        return { success: false, error: 'Descarta 1 carta de tu mano (al Pozo o forzada al rival).' };
+      }
+      if (!room.mustDiscard && fromZone !== 'discard') {
+        return {
+          success: false,
+          error: 'Solo puedes forzar al rival la carta del Pozo (o tu carta de descarte tras bajar).'
+        };
+      }
+    }
+  } else if (room.mustDiscard && isOwnGroup) {
+    return { success: false, error: 'Descarta una carta para cerrar tu jugada.' };
+  }
+
+  let card = null;
+  if (fromZone === 'hand') {
+    card = player.hand.find(c => c.id === cardId);
+  } else if (fromZone === 'discard' && room.discard.length > 0) {
+    const top = room.discard[room.discard.length - 1];
+    if (!cardId || top.id === cardId) card = top;
+  }
+
+  if (!card) {
+    return { success: false, error: 'Carta no disponible.' };
+  }
+
+  let nextCards = [...group.cards, card];
+  let nextType = group.type || 'custom';
+
+  if (room.gameMode === 'classic') {
+    const check = canExtendMeld(group.cards, card);
+    if (!check.valid) {
+      return {
+        success: false,
+        error: isOwnGroup
+          ? 'Esa carta no encaja en este juego.'
+          : 'Esa carta no forma Tercia ni Corrida con el juego del rival.'
+      };
+    }
+    nextCards = check.sortedCards;
+    nextType = check.type;
+  }
+
+  if (fromZone === 'hand') {
+    player.hand = player.hand.filter(c => c.id !== card.id);
+  } else {
+    room.discard.pop();
+  }
+
+  group.cards = nextCards;
+  group.type = nextType;
+  room.emptyPasses = 0;
+
+  if (isOwnGroup) {
+    room.lastAction = {
+      id: Date.now(),
+      type: 'meld',
+      actorId,
+      text: `${player.name} extendió su juego con ${card.value} de ${card.suit}`
+    };
+
+    const won = checkWinnerForPlayer(room, actorId);
+    if (won) {
+      logEvent('match_winner', { roomId: room.id, gameType: 'conquian', winnerId: actorId });
+    } else if (fromZone === 'discard' && player.hand.length > 0) {
+      room.mustDiscard = true;
+    }
+  } else {
+    const targetOwner = room.players[group.ownerId];
+    const targetName = targetOwner ? targetOwner.name : 'su rival';
+    room.lastAction = {
+      id: Date.now(),
+      type: 'force',
+      actorId,
+      targetId: group.ownerId,
+      text: `${player.name} forzó ${card.value} de ${card.suit} en el juego de ${targetName}`
+    };
+
+    const targetWon = checkWinnerForPlayer(room, group.ownerId);
+    if (targetWon) {
+      logEvent('match_winner', {
+        roomId: room.id,
+        gameType: 'conquian',
+        winnerId: group.ownerId,
+        reason: 'forced_conquian'
+      });
+    } else if (room.gameMode === 'classic' && targetOwner) {
+      if (targetOwner.hand.length > 0) {
+        room.currentTurn = group.ownerId;
+        room.mustDiscard = true;
+        room.hasDrawn = false;
+        room.turnNumber = (room.turnNumber || 1) + 1;
+        if (group.ownerId.startsWith('bot_')) {
+          runForcedBotDiscard(room.id, group.ownerId);
+        } else {
+          room.aiThinking = false;
+        }
+      } else {
+        room.mustDiscard = false;
+      }
+    }
+  }
+
+  emitRoomState(room.id);
+  return { success: true, forced: !isOwnGroup };
+};
+
 const runAITurn = (roomId) => {
   const initialRoom = rooms[roomId];
   if (!initialRoom || (!initialRoom.isBotMatch && !initialRoom.hasBots) || initialRoom.winner) return;
 
   const botId = initialRoom.currentTurn;
   if (!botId || !botId.startsWith('bot_') || !initialRoom.players[botId]) return;
+
+  if (initialRoom.mustDiscard) {
+    return runForcedBotDiscard(roomId, botId);
+  }
 
   const currentGameId = initialRoom.gameId;
   const isTurnStillValid = () => {
@@ -1164,73 +1361,12 @@ io.on('connection', (socket) => {
   socket.on('extendMeld', ({ roomId, cardId, fromZone = 'hand', targetTableIdx }, callback) => {
     const room = rooms[roomId];
     if (!room) return emitMissingRoom(socket, roomId, callback);
-    if (room.phase !== 'playing' || room.winner) {
-      return callback?.({ success: false, error: 'La partida no está activa.' });
-    }
-    if (room.currentTurn !== socket.id && room.gameMode === 'classic') {
-      return callback?.({ success: false, error: '¡Espera tu turno!' });
-    }
-    if (room.mustDiscard) {
-      return callback?.({ success: false, error: 'Descarta una carta para cerrar tu jugada.' });
-    }
-
-    const player = room.players[socket.id];
-    const group = room.table[targetTableIdx];
-    if (!player || !group) {
-      return callback?.({ success: false, error: 'Grupo no encontrado en la mesa.' });
-    }
-    if (room.gameMode === 'classic' && group.ownerId !== socket.id) {
-      return callback?.({ success: false, error: 'Solo puedes extender tus propios juegos.' });
-    }
-
-    let card = null;
-    if (fromZone === 'hand') {
-      card = player.hand.find(c => c.id === cardId);
-    } else if (fromZone === 'discard' && room.discard.length > 0) {
-      const top = room.discard[room.discard.length - 1];
-      if (!cardId || top.id === cardId) card = top;
-    }
-
-    if (!card) {
-      return callback?.({ success: false, error: 'Carta no disponible.' });
-    }
-
-    let nextCards = [...group.cards, card];
-    let nextType = group.type || 'custom';
-
-    if (room.gameMode === 'classic') {
-      const check = canExtendMeld(group.cards, card);
-      if (!check.valid) {
-        return callback?.({ success: false, error: 'Esa carta no encaja en este juego.' });
-      }
-      nextCards = check.sortedCards;
-      nextType = check.type;
-    }
-
-    if (fromZone === 'hand') {
-      player.hand = player.hand.filter(c => c.id !== card.id);
-    } else {
-      room.discard.pop();
-    }
-
-    group.cards = nextCards;
-    group.type = nextType;
-
-    room.lastAction = {
-      id: Date.now(),
-      type: 'meld',
-      actorId: socket.id,
-      text: `${player.name} extendió su juego con ${card.value} de ${card.suit}`
-    };
-    room.emptyPasses = 0;
-
-    const won = checkWinnerForPlayer(room, socket.id);
-    if (!won && fromZone === 'discard' && player.hand.length > 0) {
-      room.mustDiscard = true;
-    }
-
-    emitRoomState(roomId);
-    callback?.({ success: true });
+    const result = applyExtendOrForceMeld(room, socket.id, {
+      cardId,
+      fromZone,
+      targetTableIdx
+    });
+    callback?.(result);
   });
 
   socket.on('discardCard', ({ roomId, cardId }, callback) => {
@@ -1324,44 +1460,14 @@ io.on('connection', (socket) => {
       }
       if (toZone.startsWith('table-')) {
         const idx = parseInt(toZone.split('-')[1], 10);
-        const group = room.table[idx];
-        if (!group) return;
-        if (group.ownerId !== socket.id) {
-          socket.emit('actionError', { message: 'Solo puedes añadir cartas a tus propios juegos.' });
-          return;
+        const result = applyExtendOrForceMeld(room, socket.id, {
+          cardId,
+          fromZone,
+          targetTableIdx: idx
+        });
+        if (!result.success && result.error) {
+          socket.emit('actionError', { message: result.error });
         }
-        let dragCard = null;
-        if (fromZone === 'hand') dragCard = player.hand.find(c => c.id === cardId);
-        if (fromZone === 'discard' && room.discard.length > 0) {
-          const top = room.discard[room.discard.length - 1];
-          if (top.id === cardId) dragCard = top;
-        }
-        if (!dragCard) return;
-
-        const check = canExtendMeld(group.cards, dragCard);
-        if (!check.valid) {
-          socket.emit('actionError', { message: 'Esa carta no forma Tercia ni Corrida con ese grupo.' });
-          return;
-        }
-        if (fromZone === 'hand') {
-          player.hand = player.hand.filter(c => c.id !== dragCard.id);
-        } else {
-          room.discard.pop();
-        }
-        group.cards = check.sortedCards;
-        group.type = check.type;
-        room.emptyPasses = 0;
-        room.lastAction = {
-          id: Date.now(),
-          type: 'meld',
-          actorId: socket.id,
-          text: `${player.name} extendió su juego con ${dragCard.value} de ${dragCard.suit}`
-        };
-        const won = checkWinnerForPlayer(room, socket.id);
-        if (!won && fromZone === 'discard' && player.hand.length > 0) {
-          room.mustDiscard = true;
-        }
-        emitRoomState(roomId);
         return;
       }
       if (fromZone === 'hand' && toZone === 'discard') {

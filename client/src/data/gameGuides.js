@@ -15,7 +15,8 @@ export const GAME_GUIDES = {
     howToPlay: [
       'En tu turno tienes dos caminos principales: usar la carta superior del Pozo para bajar o extender una jugada, o tocar el Mazo para voltear una carta nueva.',
       'Las cartas sacadas del Mazo o del Pozo nunca entran a tu mano: o se bajan inmediatamente en combinación en tu mesa, o quedan sobre el Pozo.',
-      'Si bajas una combinación usando carta del Pozo/Mazo y aún te quedan cartas en mano, debes descartar 1 carta al Pozo para cerrar tu turno.',
+      'Forzar al rival (meter carta): si una carta del Pozo (o la carta de tu mano al momento de descartar) encaja en una Tercia o Corrida abierta del rival, puedes forzarla en su mesa — ¡quedará obligado a descartar 1 carta!',
+      'Si bajas una combinación usando carta del Pozo/Mazo y aún te quedan cartas en mano, debes descartar 1 carta al Pozo (o forzarla en un rival) para cerrar tu turno.',
       'Reacomodo estratégico: puedes tocar cartas ya bajadas en tu mesa para dividir un Cuarteto o Corrida de 4 y formar una nueva Tercia o Corrida válida.',
       'Cuando tus cartas en mesa + mano (+ Pozo opcional) formen una partición exacta de 9 o más cartas, pulsa "¡CONQUIÁN! (Ganar)" para llevarte la partida.'
     ],

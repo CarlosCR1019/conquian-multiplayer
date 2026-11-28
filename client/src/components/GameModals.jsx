@@ -131,11 +131,12 @@ export const RulesModal = ({ open, onClose }) => {
               </div>
 
               <div className="rule-card">
-                <h4>4. Tu Turno y Victoria (9 Cartas)</h4>
+                <h4>4. Turno, Forzar y Victoria (9 Cartas)</h4>
                 <p>
                   En tu turno puedes: <strong>usar la carta superior del pozo</strong> para bajar o extender un juego
-                  (y luego descartar 1 carta de tu mano), o <strong>robar del mazo</strong> (si te sirve la bajas;
-                  si no, queda en el pozo y pasas). <strong>¡Gana el primero en reunir 9 cartas bajadas en la mesa!</strong>
+                  (y luego descartar 1 carta), <strong>forzar al rival</strong> metiendo en su juego abierto una carta
+                  del Pozo (o tu descarte) para obligarlo a soltar otra, o <strong>robar del mazo</strong>.{' '}
+                  <strong>¡Gana el primero en reunir 9 cartas bajadas en la mesa!</strong>
                 </p>
               </div>
             </div>

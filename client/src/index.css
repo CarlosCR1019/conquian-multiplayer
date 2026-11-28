@@ -945,6 +945,14 @@ body {
   border-color: #fbbf24;
   box-shadow: 0 0 14px rgba(251, 191, 36, 0.3);
 }
+.meld-forceable {
+  border-color: #f97316;
+  box-shadow: 0 0 16px rgba(249, 115, 22, 0.42);
+}
+.force-mini-btn {
+  background: linear-gradient(135deg, #f97316, #f59e0b);
+  color: #111827;
+}
 .meld-top-row {
   display: flex;
   justify-content: space-between;
@@ -1337,18 +1345,21 @@ body {
 }
 
 /* Shop Modal */
-.shop-modal {
-  max-width: 760px;
+.modal-card.shop-modal {
+  max-width: min(760px, 100%);
   max-height: 90vh;
   overflow-y: auto;
+  overflow-x: hidden;
+  box-sizing: border-box;
 }
 .shop-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 16px;
 }
 .shop-tab {
-  flex: 1;
+  flex: 1 1 180px;
   padding: 10px 14px;
   border-radius: 10px;
   background: rgba(0, 0, 0, 0.22);
@@ -1365,10 +1376,12 @@ body {
 }
 .shop-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+  width: 100%;
 }
 .shop-card {
+  min-width: 0;
   padding: 14px;
   border-radius: 14px;
   background: rgba(0, 0, 0, 0.24);
@@ -1376,6 +1389,11 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.shop-card .btn {
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
 }
 .shop-card.equipped {
   border-color: #10b981;
@@ -1484,14 +1502,18 @@ body {
   padding: 24px 26px;
 }
 .rules-modal {
-  max-width: 720px;
+  max-width: min(720px, 100%);
   max-height: 90vh;
   overflow-y: auto;
+  overflow-x: hidden;
+  box-sizing: border-box;
 }
 .rules-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 10px;
   margin-bottom: 16px;
 }
 .rules-grid {
