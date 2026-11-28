@@ -1409,6 +1409,12 @@ const registerMultiGameHandlers = ({
     if (winMode) room.winMode = winMode;
     if (speedMs) room.speedMs = Math.max(1200, Math.min(4000, Number(speedMs) || 2400));
 
+    const winModeCfg = LOTERIA_WIN_MODES.find(m => m.id === room.winMode) || LOTERIA_WIN_MODES[0];
+    const activePlayersCount = Math.max(2, Object.keys(room.players).length);
+    room.stake = winModeCfg.stake;
+    room.reward = Math.round(winModeCfg.reward * (1 + (activePlayersCount - 2) * 0.2));
+    room.xpWin = winModeCfg.xp;
+
     const deckIds = createShuffledLoteriaDeckIds();
     const firstId = deckIds[0];
     room.loteriaDeckIds = deckIds;

@@ -50,6 +50,7 @@ export const HiLoGame = ({
   ]);
   const [seats, setSeats] = useState([]);
   const [bet, setBet] = useState(25);
+  const [roundSummary, setRoundSummary] = useState(null);
   const [phase, setPhase] = useState('betting'); // betting | playing | finished
   const [turnIdx, setTurnIdx] = useState(0);
   const [deck, setDeck] = useState([]);
@@ -64,6 +65,7 @@ export const HiLoGame = ({
 
   const timerRef = useRef(null);
   const tokenRef = useRef(0);
+  const committedBetRef = useRef(25);
 
   useEffect(() => {
     setSetupSeats((prev) =>
@@ -88,6 +90,7 @@ export const HiLoGame = ({
     if (timerRef.current) clearTimeout(timerRef.current);
     setPhase('betting');
     setRanking([]);
+    setRoundSummary(null);
     setCurrentCard(null);
     setPreviousCard(null);
     setScreen('setup');
@@ -108,6 +111,7 @@ export const HiLoGame = ({
     }));
     setSeats(nextSeats);
     setRanking([]);
+    setRoundSummary(null);
     setCurrentCard(null);
     setPreviousCard(null);
     setPot(0);
@@ -128,21 +132,31 @@ export const HiLoGame = ({
     const p0TopWinner = isMulti && sorted[0]?.id === p0?.id && p0Pot > 0 &&
       (sorted.length < 2 || sorted[0].finalPot > sorted[1].finalPot);
     const totalReturn = p0Pot + (p0TopWinner ? 25 : 0);
+    const committed = committedBetRef.current || bet;
+    const netProfit = totalReturn - committed;
 
     if (totalReturn > 0) {
       onChangeCoins((prev) => prev + totalReturn);
-      showCoinFx(`+${totalReturn}`, 'win');
+      showCoinFx(`+${totalReturn}`, netProfit > 0 ? 'win' : 'draw');
       playSfx('win');
     } else {
       playSfx('lose');
     }
 
     onRecordGameResult({
-      won: totalReturn > 0,
-      draw: false,
+      won: netProfit > 0,
+      draw: netProfit === 0,
       xpGain: totalReturn > 0 ? 15 + (p0?.bestStreak || 0) * 10 : 8 + (p0?.bestStreak || 0) * 3
     });
 
+    setRoundSummary({
+      committed,
+      payout: totalReturn,
+      netProfit,
+      title: totalReturn > 0
+        ? (p0TopWinner ? '🏆 ¡Ganaste la Mesa Hi-Lo!' : '💰 ¡Racha Cobrada!')
+        : 'Racha Perdida'
+    });
     setRanking(sorted);
     setPhase('finished');
     if (isMulti && sorted[0]) {
@@ -239,6 +253,8 @@ export const HiLoGame = ({
     if (timerRef.current) clearTimeout(timerRef.current);
 
     const committed = bet;
+    committedBetRef.current = committed;
+    setRoundSummary(null);
     const needsRescue = coins < committed;
     onChangeCoins((prev) => (prev < committed ? prev + 500 : prev) - committed);
     if (needsRescue) {
@@ -540,6 +556,20 @@ export const HiLoGame = ({
 
           {(phase === 'betting' || phase === 'finished') && (
             <div className="siete-center">
+              {phase === 'finished' && roundSummary && (
+                <div className={`siete-outcome-banner glass ${roundSummary.netProfit > 0 ? 'win' : roundSummary.netProfit === 0 ? 'draw' : 'lose'}`}>
+                  <Trophy size={20} color={roundSummary.payout > 0 ? '#fbbf24' : '#94a3b8'} />
+                  <div>
+                    <strong>{roundSummary.title}</strong>
+                    <p className="economy-line">
+                      Apostaste 🪙 {roundSummary.committed} · Retorno 🪙 {roundSummary.payout} ·{' '}
+                      <strong style={{ color: roundSummary.netProfit > 0 ? '#34d399' : roundSummary.netProfit === 0 ? '#fde68a' : '#fca5a5' }}>
+                        Neto {roundSummary.netProfit >= 0 ? `+${roundSummary.netProfit}` : roundSummary.netProfit} 🪙
+                      </strong>
+                    </p>
+                  </div>
+                </div>
+              )}
               <div className="chip-selector">
                 {BET_CHIPS.map((val) => (
                   <button

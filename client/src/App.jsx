@@ -57,6 +57,11 @@ import {
   isValidMeld,
   sortHand
 } from './utils/gameHelpers';
+import {
+  applyStakeDebit,
+  shouldAwardOnlineMatch,
+  shouldChargeOnlineMatch
+} from './utils/bettingLedger';
 import './index.css';
 
 const isConquianSubpath = typeof window !== 'undefined' && window.location.pathname.startsWith('/conquian');
@@ -143,8 +148,10 @@ function App() {
   const [xpSnapshot, setXpSnapshot] = useState({ before: 0, after: 0 });
   const [copiedCode, setCopiedCode] = useState(false);
 
-  const awardedGameIdRef = useRef(null);
+  const chargedGameIdRef = useRef(localStorage.getItem('conquian_charged_game_id') || null);
+  const awardedGameIdRef = useRef(localStorage.getItem('conquian_awarded_game_id') || null);
   const xpRef = useRef(xp);
+  const coinsRef = useRef(coins);
   const prevTurnRef = useRef(null);
   const prevActionIdRef = useRef(null);
   const roomRef = useRef(null);
@@ -154,6 +161,10 @@ function App() {
   useEffect(() => {
     xpRef.current = xp;
   }, [xp]);
+
+  useEffect(() => {
+    coinsRef.current = coins;
+  }, [coins]);
 
   useEffect(() => {
     roomRef.current = room;
@@ -361,8 +372,25 @@ function App() {
       }
       prevTurnRef.current = updatedRoom.currentTurn;
 
-      if (updatedRoom.winner && updatedRoom.gameId && updatedRoom.gameId !== awardedGameIdRef.current) {
-        awardedGameIdRef.current = updatedRoom.gameId;
+      if (shouldChargeOnlineMatch(updatedRoom, chargedGameIdRef.current)) {
+        const gId = String(updatedRoom.gameId);
+        chargedGameIdRef.current = gId;
+        localStorage.setItem('conquian_charged_game_id', gId);
+
+        const stake = updatedRoom.stake || 50;
+        const rescueCheck = applyStakeDebit(coinsRef.current, stake);
+        setCoins((prev) => applyStakeDebit(prev, stake).nextBalance);
+        if (rescueCheck.needsRescue) {
+          playSfx('coin');
+          addToast('¡Sin monedas suficientes! El banco te rescató con +500 🪙.', 'success');
+        }
+        triggerCoinPopup(`-${stake}`);
+      }
+
+      if (shouldAwardOnlineMatch(updatedRoom, awardedGameIdRef.current)) {
+        const gId = String(updatedRoom.gameId);
+        awardedGameIdRef.current = gId;
+        localStorage.setItem('conquian_awarded_game_id', gId);
         const currentXp = xpRef.current;
 
         if (updatedRoom.winner === activeId) {
@@ -551,16 +579,6 @@ function App() {
 
   const executeDeal = () => {
     if (!room) return;
-    const stake = room.stake || 50;
-    const needsRescue = coins < stake;
-    setCoins((prev) => (prev < stake ? prev + 500 : prev) - stake);
-
-    if (needsRescue) {
-      playSfx('coin');
-      addToast('¡Sin monedas suficientes! El banco te rescató con +500 🪙.', 'success');
-    }
-
-    triggerCoinPopup(`-${stake}`);
     setSelectedHandIds([]);
     setSelectedTableIds([]);
     setSelectedDiscard(false);

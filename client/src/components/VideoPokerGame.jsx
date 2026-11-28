@@ -499,15 +499,30 @@ export const VideoPokerGame = ({
 
           {(phase === 'betting' || phase === 'finished') && (
             <div className="siete-center">
-              {p0Eval && (
-                <div className={`siete-outcome-banner glass ${p0Eval.payout > 0 ? 'win' : 'lose'}`}>
-                  <Trophy size={20} color={p0Eval.payout > 0 ? '#fbbf24' : '#94a3b8'} />
-                  <div>
-                    <strong>{p0Eval.rankName}</strong>
-                    <p>Apostaste 🪙 {activeBet} · Retorno 🪙 {p0Eval.payout}</p>
+              {p0Eval && (() => {
+                const tableWinBonus =
+                  tableRanking.length > 1 &&
+                  tableRanking[0]?.idx === 0 &&
+                  comparePokerHands(tableRanking[0].pokerEval, tableRanking[1].pokerEval) > 0
+                    ? 25
+                    : 0;
+                const totalReturn = p0Eval.payout + tableWinBonus;
+                const netProfit = totalReturn - activeBet;
+                return (
+                  <div className={`siete-outcome-banner glass ${totalReturn > activeBet ? 'win' : netProfit === 0 ? 'draw' : 'lose'}`}>
+                    <Trophy size={20} color={totalReturn > 0 ? '#fbbf24' : '#94a3b8'} />
+                    <div>
+                      <strong>{p0Eval.rankName}</strong>
+                      <p className="economy-line">
+                        Apostaste 🪙 {activeBet} · Retorno 🪙 {totalReturn} ·{' '}
+                        <strong style={{ color: netProfit > 0 ? '#34d399' : netProfit === 0 ? '#fde68a' : '#fca5a5' }}>
+                          Neto {netProfit >= 0 ? `+${netProfit}` : netProfit} 🪙
+                        </strong>
+                      </p>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
               <div className="chip-selector">
                 {BET_CHIPS.map((val) => (
                   <button

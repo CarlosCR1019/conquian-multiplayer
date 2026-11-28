@@ -703,7 +703,7 @@ export const LoteriaGame = ({
                     <span className="reward-label">Monedas</span>
                     <strong style={{ color: isWin ? '#fbbf24' : isDraw ? '#eab308' : '#f87171' }}>
                       🪙 {isOnline
-                        ? (isWin ? `+${onlineRoom.reward}` : isDraw ? `+${onlineRoom.stake}` : '0')
+                        ? (isWin ? `+${onlineRoom.reward}` : isDraw ? `+${onlineRoom.stake}` : `-${onlineRoom.stake}`)
                         : (isWin ? `+${scaledReward}` : isDraw ? `+${modeCfg.stake}` : `-${modeCfg.stake}`)}
                     </strong>
                   </div>

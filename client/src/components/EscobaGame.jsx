@@ -43,7 +43,6 @@ export const EscobaGame = ({
   muted,
   onToggleMute,
   coins,
-  onChangeCoins,
   difficulty,
   onSelectDifficulty,
   roomInput,
@@ -57,7 +56,6 @@ export const EscobaGame = ({
   reactions = [],
   meldStamp = null,
   coinPopup = null,
-  onTriggerCoinPopup,
   onOpenConfirm,
   onLeaveRoom,
   xpSnapshot
@@ -164,14 +162,6 @@ export const EscobaGame = ({
 
   const executeDeal = () => {
     if (!room) return;
-    const stake = room.stake || 50;
-    const needsRescue = coins < stake;
-    onChangeCoins((prev) => (prev < stake ? prev + 500 : prev) - stake);
-    if (needsRescue) {
-      playSfx('coin');
-      addToast?.('¡Sin monedas! El banco te rescató con +500 🪙.', 'success');
-    }
-    onTriggerCoinPopup?.(`-${stake}`);
     setSelectedHandId(null);
     setSelectedTableIds([]);
     playSfx('deal');
