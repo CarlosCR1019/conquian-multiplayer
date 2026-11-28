@@ -21,6 +21,7 @@ import {
 import { playSfx } from '../audio';
 import { EnglishCard } from './EnglishCard';
 import { TableSeatsSetup } from './TableSeatsSetup';
+import { VictoryConfetti, TableStamp } from './TableFx';
 import {
   buildNextSeat,
   calculateBlackjackOutcome,
@@ -77,8 +78,10 @@ export const BlackjackGame = ({
   const [outcome, setOutcome] = useState(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [coinFx, setCoinFx] = useState(null);
+  const [stamp, setStamp] = useState(null);
 
   const timerRef = useRef(null);
+  const stampTimerRef = useRef(null);
   const matchTokenRef = useRef(0);
   const settledRef = useRef(false);
   const seat0CommittedRef = useRef(0);
@@ -92,6 +95,7 @@ export const BlackjackGame = ({
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
+      if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
     };
   }, []);
 
@@ -99,6 +103,13 @@ export const BlackjackGame = ({
     const id = Date.now() + Math.random();
     setCoinFx({ id, text, kind });
     setTimeout(() => setCoinFx((c) => (c?.id === id ? null : c)), 1600);
+  };
+
+  const triggerStamp = (text, tone = 'gold') => {
+    const id = Date.now() + Math.random();
+    setStamp({ id, text, tone });
+    if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
+    stampTimerRef.current = setTimeout(() => setStamp(null), 1900);
   };
 
   const openPlayersSetup = () => {
@@ -176,8 +187,10 @@ export const BlackjackGame = ({
       showCoinFx(`+${p0PayoutTotal}`, netProfit > 0 ? 'win' : 'draw');
     }
 
-    if (p0AnyBJ) playSfx('conquian');
-    else if (netProfit > 0) playSfx('win');
+    if (p0AnyBJ) {
+      playSfx('conquian');
+      triggerStamp('♠️ ¡BLACKJACK NATURAL 2.5x!', 'gold');
+    } else if (netProfit > 0) playSfx('win');
     else if (netProfit === 0) playSfx('coin');
     else playSfx('lose');
 
@@ -516,6 +529,7 @@ export const BlackjackGame = ({
     setSeats(updatedSeats);
     setShoe(restShoe);
     playSfx('flip');
+    triggerStamp('🔥 ¡DOBLAR 2x!', 'emerald');
     advanceTurn(updatedSeats, dealerHand, restShoe, cursor.seatIdx, cursor.handIdx + 1, token);
   };
 
@@ -567,6 +581,7 @@ export const BlackjackGame = ({
     setSeats(updatedSeats);
     setShoe(restShoe);
     playSfx('deal');
+    triggerStamp('✂️ ¡PAR DIVIDIDO!', 'gold');
     addToast?.('✂️ ¡Par dividido en 2 manos independientes!', 'info');
     advanceTurn(updatedSeats, dealerHand, restShoe, cursor.seatIdx, cursor.handIdx, token);
   };
@@ -627,6 +642,8 @@ export const BlackjackGame = ({
 
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
+      <VictoryConfetti active={Boolean(outcome?.won)} />
+      <TableStamp stamp={stamp} />
       <div className="game-table">
         <header className="top-bar glass" style={{ borderRadius: 0 }}>
           <div className="top-bar-left">
@@ -715,15 +732,18 @@ export const BlackjackGame = ({
                 <div className="siete-placeholder">El crupier repartirá 2 cartas (zapato de 4 barajas)</div>
               ) : (
                 <AnimatePresence>
-                  {dealerHand.map((card, i) => (
-                    <EnglishCard
-                      key={card.id}
-                      card={card}
-                      faceDown={phase === 'playing' && i === 0}
-                      cardBack={equippedBack}
-                      dealIndex={i}
-                    />
-                  ))}
+                  {dealerHand.map((card, i) => {
+                    const isHoleHidden = phase === 'playing' && i === 0;
+                    return (
+                      <EnglishCard
+                        key={`${card.id}-${isHoleHidden ? 'down' : 'up'}`}
+                        card={card}
+                        faceDown={isHoleHidden}
+                        cardBack={equippedBack}
+                        dealIndex={i}
+                      />
+                    );
+                  })}
                 </AnimatePresence>
               )}
             </div>
@@ -749,6 +769,9 @@ export const BlackjackGame = ({
                       </strong>
                     </p>
                   </div>
+                  <button type="button" className="btn btn-gold inline-replay-btn" onClick={startRound}>
+                    <RotateCcw size={15} /> Apostar de Nuevo
+                  </button>
                 </motion.div>
               ) : (
                 <div className="siete-pot-pill">
@@ -770,7 +793,7 @@ export const BlackjackGame = ({
                   <button
                     key={val}
                     type="button"
-                    className={`poker-chip ${seat0Bet === val ? 'active' : ''}`}
+                    className={`poker-chip chip-${val} ${seat0Bet === val ? 'active' : ''}`}
                     onClick={() => {
                       playSfx('select');
                       setSeat0Bet(val);
@@ -881,7 +904,7 @@ export const BlackjackGame = ({
             })}
           </div>
 
-          <div className="action-bar glass" style={{ margin: 0 }}>
+          <div className="action-bar sticky-action-bar glass" style={{ margin: 0 }}>
             {(phase === 'betting' || phase === 'finished') ? (
               <button className="btn btn-gold" onClick={startRound}>
                 {phase === 'finished' ? <RotateCcw size={16} /> : <Coins size={16} />}

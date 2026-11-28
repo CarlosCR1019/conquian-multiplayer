@@ -22,6 +22,7 @@ import {
 import { playSfx } from '../audio';
 import { EnglishCard } from './EnglishCard';
 import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
+import { VictoryConfetti, TableStamp } from './TableFx';
 import { DIFFICULTIES } from '../utils/gameHelpers';
 import {
   createEnglishDeck,
@@ -86,15 +87,25 @@ export const TexasHoldemGame = ({
   const [handResult, setHandResult] = useState(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [stamp, setStamp] = useState(null);
 
   const timerRef = useRef(null);
+  const stampTimerRef = useRef(null);
   const activeSessionRef = useRef(false);
 
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
+      if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
     };
   }, []);
+
+  const triggerStamp = (text, tone = 'gold') => {
+    const id = Date.now() + Math.random();
+    setStamp({ id, text, tone });
+    if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
+    stampTimerRef.current = setTimeout(() => setStamp(null), 1900);
+  };
 
   const isOnline = Boolean(onlineRoom && onlineRoom.gameType === 'poker');
   const selectedDiff = DIFFICULTIES.find(d => d.id === difficulty) || DIFFICULTIES[1];
@@ -203,10 +214,13 @@ export const TexasHoldemGame = ({
       playSfx(sd.winnerIds.includes('player') ? 'win' : 'lose');
     }
 
-    nextSeats = nextSeats.map(s => ({ ...s, eliminated: s.stack <= 0 }));
+      nextSeats = nextSeats.map(s => ({ ...s, eliminated: s.stack <= 0 }));
     setSeats(nextSeats);
     setHandResult(summary);
     setStatusText(summary.title);
+    if (!soloWinnerId && summary?.winnerIds?.length) {
+      triggerStamp(summary.title, summary.winnerIds.includes('player') ? 'emerald' : 'gold');
+    }
     finishMatchCheck(nextSeats);
   };
 
@@ -303,6 +317,9 @@ export const TexasHoldemGame = ({
 
     if (action === 'raise' || toCall > 0) playSfx('coin');
     else playSfx('select');
+    if (updatedSeats[actorIdx]?.allIn) {
+      triggerStamp(`🔥 ¡${updatedSeats[actorIdx].name} va ALL-IN!`, 'crimson');
+    }
 
     setSeats(updatedSeats);
     setPot(nextPot);
@@ -652,6 +669,8 @@ export const TexasHoldemGame = ({
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
       {HoldemRules}
+      <VictoryConfetti active={displayPhase === 'matchOver' && humanWonMatch} />
+      <TableStamp stamp={stamp} />
       <div className="game-table">
         <header className="top-bar glass" style={{ borderRadius: 0 }}>
           <div className="top-bar-left">
@@ -715,11 +734,9 @@ export const TexasHoldemGame = ({
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
                   {isOnline ? (
                     <>
-                      {myId === onlineRoom.hostId && (
-                        <button className="btn btn-gold" onClick={() => socket.emit('startPokerRoom', { roomId: onlineRoom.id })}>
-                          <RotateCcw size={16} /> Jugar Otra
-                        </button>
-                      )}
+                      <button className="btn btn-gold" onClick={() => socket.emit('startPokerRoom', { roomId: onlineRoom.id })}>
+                        <RotateCcw size={16} /> Jugar Otra
+                      </button>
                       <button className="btn btn-ghost" onClick={onLeaveRoom}>Salir de Sala</button>
                     </>
                   ) : (
@@ -755,7 +772,7 @@ export const TexasHoldemGame = ({
                   <div className="opponent-card-top">
                     <div className="opponent-badge">
                       {opp.isBot ? <Bot size={15} color="#fbbf24" /> : <span className="opp-dot" />}
-                      <strong>{opp.name}{isDealerSeat ? ' (D)' : ''}</strong>
+                      <strong>{opp.name}{isDealerSeat && <span className="dealer-puck" title="Dealer">D</span>}</strong>
                       <span className="count-chip score-chip">${opp.stack}</span>
                       {opp.bet > 0 && <span className="count-chip">Ap: ${opp.bet}</span>}
                     </div>
@@ -783,16 +800,21 @@ export const TexasHoldemGame = ({
             <div className="siete-zone-header">
               <span>🃏 Mesa ({displayStreet.toUpperCase()})</span>
               <span className="siete-pot-pill" style={{ padding: '4px 12px', fontSize: '0.88rem' }}>
-                <Coins size={14} color="#fbbf24" /> Bote: <strong>${displayPot}</strong>
+                <Coins size={14} color="#fbbf24" /> Bote:{' '}
+                <motion.strong key={displayPot} initial={{ scale: 1.2 }} animate={{ scale: 1 }} transition={{ duration: 0.2 }}>
+                  ${displayPot}
+                </motion.strong>
               </span>
             </div>
             <div className="siete-cards-row">
               {displayCommunity.length === 0 ? (
                 <div className="siete-placeholder">Cartas comunitarias aparecerán en el Flop</div>
               ) : (
-                displayCommunity.map((c, i) => (
-                  <EnglishCard key={c.id} card={c} cardBack={equippedBack} compact={true} dealIndex={i} />
-                ))
+                <AnimatePresence>
+                  {displayCommunity.map((c, i) => (
+                    <EnglishCard key={c.id} card={c} cardBack={equippedBack} compact={true} dealIndex={i} />
+                  ))}
+                </AnimatePresence>
               )}
             </div>
           </div>
@@ -801,7 +823,7 @@ export const TexasHoldemGame = ({
           <div className={`siete-zone glass ${isHumanTurn ? 'my-turn-glow' : ''}`} style={{ minHeight: '155px' }}>
             <div className="siete-zone-header">
               <span>
-                🙋 {selfSeat.name}{(isOnline ? onlineRoom.dealerId === myId : dealerIdx === 0) ? ' (Dealer)' : ''} · Fichas: <strong>${selfSeat.stack}</strong>
+                🙋 {selfSeat.name}{(isOnline ? onlineRoom.dealerId === myId : dealerIdx === 0) && <span className="dealer-puck" title="Dealer">D</span>} · Fichas: <strong>${selfSeat.stack}</strong>
                 {selfSeat.bet > 0 ? ` · En mesa: $${selfSeat.bet}` : ''}
               </span>
               <span className="count-chip selected-chip">Tu mano: {myBestHand.name}</span>
@@ -814,16 +836,12 @@ export const TexasHoldemGame = ({
           </div>
 
           {/* ACTIONS */}
-          <div className="action-bar glass" style={{ margin: 0 }}>
+          <div className="action-bar sticky-action-bar glass" style={{ margin: 0 }}>
             {displayPhase === 'showdown' ? (
               isOnline ? (
-                myId === onlineRoom.hostId ? (
-                  <button className="btn btn-gold" onClick={() => socket.emit('nextPokerHand', { roomId: onlineRoom.id })}>
-                    <RotateCcw size={16} /> Siguiente Mano
-                  </button>
-                ) : (
-                  <span className="count-chip">⏳ El anfitrión repartirá la siguiente mano...</span>
-                )
+                <button className="btn btn-gold" onClick={() => socket.emit('nextPokerHand', { roomId: onlineRoom.id })}>
+                  <RotateCcw size={16} /> Siguiente Mano
+                </button>
               ) : (
                 <button className="btn btn-gold" onClick={() => dealNewHand(seats, (dealerIdx + 1) % seats.length)}>
                   <RotateCcw size={16} /> Siguiente Mano

@@ -21,6 +21,7 @@ import {
 import { playSfx } from '../audio';
 import { PlayingCard } from './PlayingCard';
 import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
+import { VictoryConfetti, TableStamp } from './TableFx';
 import { DIFFICULTIES, SUIT_META } from '../utils/gameHelpers';
 import {
   chooseBriscaAIMoveMulti,
@@ -68,15 +69,25 @@ export const BriscaGame = ({
   const [rulesOpen, setRulesOpen] = useState(false);
   const [coinFx, setCoinFx] = useState(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [stamp, setStamp] = useState(null);
 
   const timerRef = useRef(null);
+  const stampTimerRef = useRef(null);
   const activeMatchRef = useRef(false);
 
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
+      if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
     };
   }, []);
+
+  const triggerStamp = (text, tone = 'gold') => {
+    const id = Date.now() + Math.random();
+    setStamp({ id, text, tone });
+    if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
+    stampTimerRef.current = setTimeout(() => setStamp(null), 1900);
+  };
 
   const isOnline = Boolean(onlineRoom && onlineRoom.gameType === 'brisca');
   const selectedDiff = DIFFICULTIES.find(d => d.id === difficulty) || DIFFICULTIES[1];
@@ -212,6 +223,12 @@ export const BriscaGame = ({
       idx === winnerIdx ? { ...s, points: s.points + resolved.points } : s
     );
     setSeats(scoredSeats);
+    if (resolved.points >= 10) {
+      triggerStamp(
+        winnerSeat?.id === 'player' ? `🏆 ¡Baza (+${resolved.points} pts)!` : `⚔️ ${winnerSeat?.name || 'Rival'} (+${resolved.points} pts)`,
+        winnerSeat?.id === 'player' ? 'emerald' : 'gold'
+      );
+    }
     setStatusText(
       winnerSeat?.id === 'player'
         ? `¡Ganaste la baza! (+${resolved.points} pts)`
@@ -515,6 +532,8 @@ export const BriscaGame = ({
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
       {BriscaRules}
+      <VictoryConfetti active={displayFinished && isWin} />
+      <TableStamp stamp={stamp} />
       <div className="game-table">
         <header className="top-bar glass" style={{ borderRadius: 0 }}>
           <div className="top-bar-left">
@@ -573,6 +592,7 @@ export const BriscaGame = ({
         <AnimatePresence>
           {displayFinished && (
             <motion.div className="modal-backdrop gameover-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+              <VictoryConfetti active={isWin} />
               <motion.div className="modal-card glass gameover-card" initial={{ scale: 0.9 }} animate={{ scale: 1 }}>
                 <div className="gameover-badge"><Trophy size={40} color={isWin ? '#fbbf24' : '#94a3b8'} /></div>
                 <h1 style={{ fontSize: '2.4rem', color: isWin ? '#10b981' : isDraw ? '#eab308' : '#ef4444' }}>
@@ -607,11 +627,9 @@ export const BriscaGame = ({
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '20px' }}>
                   {isOnline ? (
                     <>
-                      {myId === onlineRoom.hostId && (
-                        <button className="btn btn-gold" onClick={() => socket.emit('startBriscaRoom', { roomId: onlineRoom.id })}>
-                          <RotateCcw size={16} /> Revancha
-                        </button>
-                      )}
+                      <button className="btn btn-gold" onClick={() => socket.emit('startBriscaRoom', { roomId: onlineRoom.id })}>
+                        <RotateCcw size={16} /> Revancha
+                      </button>
                       <button className="btn btn-ghost" onClick={onLeaveRoom}>Salir de Sala</button>
                     </>
                   ) : (
@@ -675,9 +693,9 @@ export const BriscaGame = ({
               <span className="pile-caption">Mazo ({displayDeckCount})</span>
             </div>
             <div className="pile-column">
-              <div className="pile-slot">
+              <div className={`pile-slot ${displayTrumpCard ? 'pile-ready' : ''}`}>
                 {displayTrumpCard ? (
-                  <PlayingCard card={displayTrumpCard} rotation={10} />
+                  <PlayingCard card={displayTrumpCard} rotation={10} highlighted={true} />
                 ) : (
                   <span className="empty-pile-label">Triunfo: {displayTrumpMeta.label}</span>
                 )}
@@ -695,15 +713,24 @@ export const BriscaGame = ({
               {displayTrickPlays.length === 0 ? (
                 <div className="siete-placeholder">Juega una carta de tu mano para iniciar la baza</div>
               ) : (
-                displayTrickPlays.map((play) => {
-                  const actor = displaySeats.find(s => s.id === play.actorId);
-                  return (
-                    <div key={play.card.id} className="escoba-card-wrap">
-                      <PlayingCard card={play.card} compact={displaySeats.length > 2} />
-                      <span className="escoba-val-pill">{actor?.id === myIdKey ? 'Tú' : actor?.name}</span>
-                    </div>
-                  );
-                })
+                <AnimatePresence>
+                  {displayTrickPlays.map((play, idx) => {
+                    const actor = displaySeats.find(s => s.id === play.actorId);
+                    return (
+                      <motion.div
+                        key={play.card.id}
+                        initial={{ opacity: 0, scale: 0.78, y: 18 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.75 }}
+                        transition={{ type: 'spring', stiffness: 320, damping: 22 }}
+                        className="escoba-card-wrap"
+                      >
+                        <PlayingCard card={play.card} compact={displaySeats.length > 2} dealIndex={idx} />
+                        <span className="escoba-val-pill">{actor?.id === myIdKey ? 'Tú' : actor?.name}</span>
+                      </motion.div>
+                    );
+                  })}
+                </AnimatePresence>
               )}
             </div>
           </div>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft,
@@ -20,6 +20,7 @@ import {
 import { playSfx } from '../audio';
 import { PlayingCard } from './PlayingCard';
 import { SUIT_META } from '../utils/gameHelpers';
+import { VictoryConfetti, TableStamp } from './TableFx';
 import {
   BURRO_LETTERS,
   PUNISHMENT_PACKS,
@@ -78,6 +79,19 @@ export const BurroCastigadoGame = ({
   const [punishmentModal, setPunishmentModal] = useState(null); // { title, targetName, text, onAfter }
   const [recentPunishments, setRecentPunishments] = useState([]);
   const [roundSummary, setRoundSummary] = useState(null);
+  const [stamp, setStamp] = useState(null);
+  const stampTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
+  }, []);
+
+  const triggerStamp = (text, tone = 'gold') => {
+    const id = Date.now() + Math.random();
+    setStamp({ id, text, tone });
+    if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
+    stampTimerRef.current = setTimeout(() => setStamp(null), 1900);
+  };
 
   const currentPool = packId === 'personalizado'
     ? customPunishments
@@ -219,6 +233,7 @@ export const BurroCastigadoGame = ({
     if (effect?.kind === 'wild_king') {
       setPlayers(nextPlayers);
       setDiscardPile(nextDiscard);
+      triggerStamp('👑 ¡EL REY MANDA!', 'gold');
       setKingModal({
         chosenSuit: card.suit,
         targetIdx: (turnIdx + direction + len) % len
@@ -230,6 +245,7 @@ export const BurroCastigadoGame = ({
       setPlayers(nextPlayers);
       setDiscardPile(nextDiscard);
       setActiveSuit(card.suit);
+      triggerStamp('⚔️ ¡SOTA DE CASTIGO!', 'crimson');
       setSotaModal({ actorName: players[turnIdx].name });
       return;
     }
@@ -238,6 +254,7 @@ export const BurroCastigadoGame = ({
       const nextDir = len === 2 ? direction : -direction;
       const nextIdx = len === 2 ? turnIdx : (turnIdx + nextDir + len) % len;
       setActiveSuit(card.suit);
+      triggerStamp(`🐴 ¡REVERSA ${nextDir === 1 ? '↻' : '↺'}!`, 'emerald');
       addToast?.(`🐴 ¡Caballo Reversa! Cambio de sentido (${nextDir === 1 ? 'Horario' : 'Antihorario'}).`, 'info');
       advanceLocalTurn(
         nextPlayers,
@@ -257,6 +274,7 @@ export const BurroCastigadoGame = ({
         i === victimIdx ? { ...p, hand: [...p.hand, ...pulled] } : p
       );
       setActiveSuit(card.suit);
+      triggerStamp(`💥 ¡${nextPlayers[victimIdx].name} COME +${pulled.length}!`, 'crimson');
       addToast?.(`💥 ¡As Castigador! ${nextPlayers[victimIdx].name} robó +${pulled.length} cartas.`, 'warning');
       advanceLocalTurn(
         nextPlayers,
@@ -504,6 +522,8 @@ export const BurroCastigadoGame = ({
 
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
+      <VictoryConfetti active={phase === 'roundOver' && !punishmentModal} />
+      <TableStamp stamp={stamp} />
       <div className="game-table">
         <header className="top-bar glass" style={{ borderRadius: 0 }}>
           <div className="top-bar-left">
@@ -517,6 +537,9 @@ export const BurroCastigadoGame = ({
           </div>
           <div className="top-bar-right">
             <span className="count-chip">Mazo: {deck.length}</span>
+            <button className="btn btn-gold" style={{ padding: '6px 11px', fontSize: '0.82rem' }} onClick={handleStartMatch}>
+              <RotateCcw size={14} /> Reiniciar
+            </button>
             <button className="icon-btn" onClick={onOpenShop}><Palette size={17} color="#fbbf24" /></button>
             <button className="icon-btn" onClick={() => onOpenGuide?.('burro')}><BookOpen size={17} /></button>
             <button className="icon-btn" onClick={onToggleMute}>{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
@@ -733,7 +756,11 @@ export const BurroCastigadoGame = ({
             </div>
             <div className="pile-column">
               <div className="pile-slot">
-                {topCard && <PlayingCard card={topCard} />}
+                <AnimatePresence mode="popLayout">
+                  {topCard && (
+                    <PlayingCard key={`${topCard.id}-${discardPile.length}`} card={topCard} />
+                  )}
+                </AnimatePresence>
               </div>
               <span className="pile-caption">Pozo ({SUIT_META[activeSuit].label})</span>
             </div>

@@ -238,9 +238,11 @@ body {
 /* App Container */
 .app-container {
   height: 100vh;
+  min-height: 0;
   width: 100vw;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   background-image: var(--felt-pattern), var(--app-bg);
   color: var(--text-main);
   position: relative;
@@ -555,11 +557,21 @@ body {
 /* Game Table */
 .game-table {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   position: relative;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 191, 36, 0.35) transparent;
+}
+.game-table::-webkit-scrollbar {
+  width: 7px;
+}
+.game-table::-webkit-scrollbar-thumb {
+  background: rgba(251, 191, 36, 0.32);
+  border-radius: 999px;
 }
 
 .top-bar {
@@ -1743,24 +1755,24 @@ body {
   background: rgba(16, 185, 129, 0.14);
 }
 
-/* Siete y Medio */
+/* Siete y Medio & Casino Boards */
 .siete-board {
-  flex: 1;
+  flex: 1 0 auto;
   width: 100%;
   max-width: 820px;
   margin: 0 auto;
-  padding: 16px 20px 24px;
+  padding: 10px 18px 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  justify-content: space-between;
+  gap: 8px;
+  justify-content: flex-start;
 }
 .siete-zone {
-  padding: 14px 18px;
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  min-height: 190px;
+  gap: 10px;
+  min-height: 146px;
 }
 .siete-zone-header {
   display: flex;
@@ -1774,7 +1786,7 @@ body {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  min-height: 144px;
+  min-height: 124px;
 }
 .siete-placeholder {
   color: var(--text-muted);
@@ -1785,7 +1797,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 .siete-pot-pill {
   display: inline-flex;
@@ -1799,9 +1811,15 @@ body {
 .siete-outcome-banner {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   padding: 10px 18px;
   border-radius: 14px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.inline-replay-btn {
+  padding: 8px 14px !important;
+  font-size: 0.86rem !important;
 }
 .siete-outcome-banner.win {
   border-color: #10b981;
@@ -1829,7 +1847,7 @@ body {
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  border: 3px dashed rgba(255, 255, 255, 0.75);
+  border: 3px dashed rgba(255, 255, 255, 0.78);
   background: radial-gradient(circle, #b45309, #78350f);
   color: #fffbeb;
   font-family: 'Outfit', sans-serif;
@@ -1837,7 +1855,24 @@ body {
   font-size: 0.84rem;
   cursor: pointer;
   transition: transform 0.16s, box-shadow 0.16s;
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45), inset 0 0 0 2px rgba(0, 0, 0, 0.22);
+}
+.poker-chip.chip-10 {
+  background: radial-gradient(circle, #dc2626, #7f1d1d);
+}
+.poker-chip.chip-25 {
+  background: radial-gradient(circle, #10b981, #065f46);
+}
+.poker-chip.chip-50 {
+  background: radial-gradient(circle, #2563eb, #1e3a8a);
+}
+.poker-chip.chip-100 {
+  background: radial-gradient(circle, #334155, #0f172a);
+  border-color: rgba(251, 191, 36, 0.85);
+}
+.poker-chip.chip-250 {
+  background: radial-gradient(circle, #9333ea, #581c87);
+  border-color: rgba(253, 230, 138, 0.9);
 }
 .poker-chip:hover {
   transform: translateY(-3px);
@@ -1847,7 +1882,27 @@ body {
   color: #111827;
   border-color: #fffbeb;
   transform: scale(1.1);
-  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.45);
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.45), 0 8px 18px rgba(0, 0, 0, 0.45);
+}
+
+.sticky-action-bar {
+  position: sticky;
+  bottom: 8px;
+  z-index: 35;
+  box-shadow: 0 -8px 26px rgba(0, 0, 0, 0.42), 0 10px 26px rgba(0, 0, 0, 0.48);
+  border-color: rgba(251, 191, 36, 0.36);
+}
+
+.stamp-gold {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.95), rgba(180, 83, 9, 0.96));
+}
+.stamp-emerald {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.95), rgba(6, 95, 70, 0.96));
+  border-color: #a7f3d0;
+}
+.stamp-crimson {
+  background: linear-gradient(135deg, rgba(220, 38, 38, 0.95), rgba(127, 29, 29, 0.96));
+  border-color: #fecaca;
 }
 
 .coin-loss {
@@ -1887,6 +1942,36 @@ body {
 .english-card {
   background: linear-gradient(155deg, #ffffff 0%, #f8fafc 75%, #e2e8f0 100%);
   border-color: #cbd5e1;
+}
+.english-card-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(125deg, rgba(255, 255, 255, 0.52) 0%, transparent 42%, rgba(255, 255, 255, 0.14) 100%);
+  pointer-events: none;
+  z-index: 2;
+}
+.english-pips-area {
+  position: absolute;
+  inset: 14px 20px;
+  pointer-events: none;
+  z-index: 2;
+}
+.english-pip {
+  position: absolute;
+  font-size: 0.96rem;
+  line-height: 1;
+  user-select: none;
+}
+.english-pip.dense {
+  font-size: 0.84rem;
+}
+.english-ace-halo {
+  position: absolute;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 1.5px dashed;
+  opacity: 0.38;
 }
 .playing-card.card-mini {
   width: 60px;
@@ -1950,16 +2035,23 @@ body {
   font-size: 1.45rem;
 }
 .english-court-badge {
-  width: 48px;
-  height: 68px;
+  width: 52px;
+  height: 76px;
   border: 1.5px solid;
-  border-radius: 8px;
-  background: rgba(251, 191, 36, 0.08);
+  border-radius: 9px;
+  background: linear-gradient(145deg, rgba(251, 191, 36, 0.16), rgba(255, 255, 255, 0.65));
+  box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.28);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
+}
+.english-court-tag {
+  font-size: 0.48rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  opacity: 0.85;
 }
 .card-compact .english-court-badge {
   width: 34px;
@@ -1984,8 +2076,33 @@ body {
 .vp-paytable {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 6px 14px;
-  padding: 12px 16px;
+  gap: 4px 12px;
+  padding: 8px 14px;
+}
+.seat-inspect-btn {
+  cursor: pointer;
+  color: inherit;
+  font-family: inherit;
+  transition: transform 0.14s, border-color 0.18s, box-shadow 0.18s;
+}
+.seat-inspect-btn:hover {
+  transform: translateY(-2px);
+  border-color: var(--gold);
+}
+.dealer-puck {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fef08a, #d97706);
+  color: #111827;
+  font-size: 0.7rem;
+  font-weight: 900;
+  border: 1.5px solid #fffbeb;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 .vp-pay-row {
   display: flex;
@@ -2050,6 +2167,12 @@ body {
 }
 .foundation-slot {
   border-color: rgba(251, 191, 36, 0.38);
+  transition: box-shadow 0.2s, border-color 0.2s;
+}
+.foundation-ready {
+  border-color: #fbbf24 !important;
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.55);
+  animation: loteriaPulse 1.15s ease-in-out infinite;
 }
 .solitaire-empty-slot {
   display: flex;
@@ -2299,7 +2422,14 @@ body {
 }
 .domino-pip.on {
   background: #0f172a;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.25);
 }
+.domino-pip.on.pip-v1 { background: #dc2626; }
+.domino-pip.on.pip-v2 { background: #2563eb; }
+.domino-pip.on.pip-v3 { background: #059669; }
+.domino-pip.on.pip-v4 { background: #d97706; }
+.domino-pip.on.pip-v5 { background: #7c3aed; }
+.domino-pip.on.pip-v6 { background: #0f172a; }
 .domino-back-fan {
   display: flex;
   gap: 4px;
@@ -2343,7 +2473,7 @@ body {
   justify-content: space-between;
 }
 .loteria-layout {
-  flex: 1;
+  flex: 1 0 auto;
   width: 100%;
   max-width: 1080px;
   margin: 0 auto;
@@ -2979,14 +3109,21 @@ body {
   max-width: 960px;
 }
 .multi-scoreboard {
-  padding: 14px 16px;
+  padding: 10px 14px;
   border-radius: 14px;
   border: 1px solid var(--border-color);
   width: 100%;
 }
+.multi-scoreboard .standings-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+  margin-top: 8px;
+}
 
 /* Responsive */
 @media (max-width: 820px) {
+  .multi-scoreboard .standings-list,
   .difficulty-grid,
   .shop-grid,
   .hub-grid,
@@ -3054,8 +3191,15 @@ body {
   .card-value {
     font-size: 0.9rem;
   }
-  .pips-area {
+  .pips-area,
+  .english-pips-area {
     inset: 11px 15px;
+  }
+  .english-pip {
+    font-size: 0.78rem;
+  }
+  .english-pip.dense {
+    font-size: 0.68rem;
   }
   .pile-slot {
     width: 74px;

@@ -19,6 +19,7 @@ import {
 import { playSfx } from '../audio';
 import { EnglishCard } from './EnglishCard';
 import { TableSeatsSetup } from './TableSeatsSetup';
+import { VictoryConfetti, TableStamp } from './TableFx';
 import {
   ENGLISH_SUITS,
   ENGLISH_SUIT_META,
@@ -63,8 +64,21 @@ export const SolitaireGame = ({
   const [botProgress, setBotProgress] = useState([]);
   const [won, setWon] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [stamp, setStamp] = useState(null);
 
   const botRaceAlertedRef = useRef(false);
+  const stampTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
+  }, []);
+
+  const triggerStamp = (text, tone = 'gold') => {
+    const id = Date.now() + Math.random();
+    setStamp({ id, text, tone });
+    if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
+    stampTimerRef.current = setTimeout(() => setStamp(null), 1900);
+  };
 
   useEffect(() => {
     setSetupSeats((prev) =>
@@ -358,6 +372,7 @@ export const SolitaireGame = ({
       setSelected(null);
       setMoves(nextMoves);
       playSfx('meld');
+      triggerStamp('⚡ ¡Auto-Base completada!', 'emerald');
       checkVictory(nextBoard.foundations, nextMoves);
     } else {
       playSfx('select');
@@ -482,9 +497,17 @@ export const SolitaireGame = ({
         ? a.moves - b.moves
         : a.seconds - b.seconds
   ));
+  const selectedCardForFound =
+    selected?.source === 'waste' && board.waste.length > 0
+      ? board.waste[board.waste.length - 1]
+      : selected?.source === 'col' && board.columns[selected.colIdx]?.length - 1 === selected.cardIdx
+        ? board.columns[selected.colIdx][selected.cardIdx]
+        : null;
 
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
+      <VictoryConfetti active={won && (myFoundCount === 52 || duelRanking[0]?.id === humanSeats[0]?.id)} />
+      <TableStamp stamp={stamp} />
       <div className="game-table">
         <header className="top-bar glass" style={{ borderRadius: 0 }}>
           <div className="top-bar-left">
@@ -647,10 +670,15 @@ export const SolitaireGame = ({
                 const pile = board.foundations[suitKey];
                 const meta = ENGLISH_SUIT_META[suitKey];
                 const topCard = pile.length > 0 ? pile[pile.length - 1] : null;
+                const isReadyFound = Boolean(
+                  selectedCardForFound &&
+                  selectedCardForFound.suit === suitKey &&
+                  canMoveToFoundation(selectedCardForFound, pile)
+                );
                 return (
                   <div
                     key={suitKey}
-                    className="solitaire-slot foundation-slot"
+                    className={`solitaire-slot foundation-slot ${isReadyFound ? 'foundation-ready' : ''}`}
                     onClick={() => tryMoveToFoundation(suitKey)}
                     title={`Base de ${meta.label}`}
                   >

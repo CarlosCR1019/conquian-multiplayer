@@ -19,6 +19,7 @@ import {
 import { playSfx } from '../audio';
 import { EnglishCard } from './EnglishCard';
 import { TableSeatsSetup } from './TableSeatsSetup';
+import { VictoryConfetti, TableStamp } from './TableFx';
 import {
   buildNextSeat,
   createEnglishDeck,
@@ -58,12 +59,15 @@ export const HiLoGame = ({
   const [previousCard, setPreviousCard] = useState(null);
   const [pot, setPot] = useState(0);
   const [streak, setStreak] = useState(0);
+  const [cardSeq, setCardSeq] = useState(0);
   const [statusMsg, setStatusMsg] = useState('Elige tu apuesta para comenzar la racha');
   const [ranking, setRanking] = useState([]);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [coinFx, setCoinFx] = useState(null);
+  const [stamp, setStamp] = useState(null);
 
   const timerRef = useRef(null);
+  const stampTimerRef = useRef(null);
   const tokenRef = useRef(0);
   const committedBetRef = useRef(25);
 
@@ -76,6 +80,7 @@ export const HiLoGame = ({
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
+      if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
     };
   }, []);
 
@@ -83,6 +88,13 @@ export const HiLoGame = ({
     const id = Date.now() + Math.random();
     setCoinFx({ id, text, kind });
     setTimeout(() => setCoinFx((c) => (c?.id === id ? null : c)), 1600);
+  };
+
+  const triggerStamp = (text, tone = 'gold') => {
+    const id = Date.now() + Math.random();
+    setStamp({ id, text, tone });
+    if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
+    stampTimerRef.current = setTimeout(() => setStamp(null), 1900);
   };
 
   const openPlayersSetup = () => {
@@ -179,6 +191,7 @@ export const HiLoGame = ({
     setDeck(d);
     setCurrentCard(first);
     setPreviousCard(null);
+    setCardSeq((q) => q + 1);
     setPot(committedBet);
     setStreak(0);
     setPhase('playing');
@@ -213,6 +226,7 @@ export const HiLoGame = ({
           setDeck(pool);
           setPreviousCard(bCurr);
           setCurrentCard(nextC);
+          setCardSeq((q) => q + 1);
           playSfx('flip');
 
           if (nextC.rank === bCurr.rank) {
@@ -290,6 +304,7 @@ export const HiLoGame = ({
     setDeck(pool);
     setPreviousCard(currentCard);
     setCurrentCard(nextCard);
+    setCardSeq((q) => q + 1);
     playSfx('flip');
 
     if (nextCard.rank === currentCard.rank) {
@@ -305,6 +320,7 @@ export const HiLoGame = ({
       setPot(nextPot);
       setStreak(nextStreak);
       setStatusMsg(`¡Acertaste (${mult}x)! Bote de ${activeSeat.name}: 🪙 ${nextPot} (Racha: ${nextStreak})`);
+      if (nextStreak >= 2) triggerStamp(`🔥 ¡Racha de ${nextStreak}! Bote 🪙 ${nextPot}`, 'emerald');
       playSfx('coin');
     } else {
       const updatedSeats = seats.map((s, idx) =>
@@ -313,6 +329,7 @@ export const HiLoGame = ({
       setSeats(updatedSeats);
       setPot(0);
       setStatusMsg(`${activeSeat.name} falló: salió ${getRankLabel(nextCard.rank)}.`);
+      triggerStamp(`💥 Falló con ${getRankLabel(nextCard.rank)}`, 'crimson');
       playSfx('lose');
 
       if (turnIdx + 1 < updatedSeats.length) {
@@ -331,6 +348,7 @@ export const HiLoGame = ({
     );
     setSeats(updatedSeats);
     setStatusMsg(`💰 ${activeSeat.name} cobró 🪙 ${pot} con racha de ${streak}.`);
+    triggerStamp(`💰 ¡Cobró +${pot} 🪙!`, 'gold');
     playSfx('win');
 
     if (turnIdx + 1 < updatedSeats.length) {
@@ -406,6 +424,8 @@ export const HiLoGame = ({
 
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
+      <VictoryConfetti active={phase === 'finished' && (roundSummary?.netProfit || 0) > 0} />
+      <TableStamp stamp={stamp} />
       <div className="game-table">
         <header className="top-bar glass" style={{ borderRadius: 0 }}>
           <div className="top-bar-left">
@@ -507,11 +527,14 @@ export const HiLoGame = ({
             </div>
           )}
 
-          <div className="siete-zone glass" style={{ alignItems: 'center', justifyContent: 'center', minHeight: '240px' }}>
+          <div className="siete-zone glass" style={{ alignItems: 'center', justifyContent: 'center', minHeight: '220px' }}>
             <div className="siete-zone-header" style={{ width: '100%' }}>
               <span>{activeSeat ? `${activeSeat.isBot ? '🤖' : '🙋'} ${activeSeat.name}` : playerName} · Racha: <strong>🔥 {streak}</strong></span>
               <span className="siete-pot-pill" style={{ padding: '4px 12px', fontSize: '0.9rem' }}>
-                <Trophy size={14} color="#fbbf24" /> Bote: <strong>🪙 {pot}</strong>
+                <Trophy size={14} color="#fbbf24" /> Bote:{' '}
+                <motion.strong key={pot} initial={{ scale: 1.25 }} animate={{ scale: 1 }} transition={{ duration: 0.22 }}>
+                  🪙 {pot}
+                </motion.strong>
               </span>
             </div>
 
@@ -527,7 +550,9 @@ export const HiLoGame = ({
                 <>
                   <div className="escoba-card-wrap">
                     <span className="count-chip score-chip" style={{ marginBottom: '6px' }}>Carta Actual</span>
-                    <EnglishCard card={currentCard} highlighted={phase === 'playing'} />
+                    <AnimatePresence mode="popLayout">
+                      <EnglishCard key={`${currentCard.id}-${cardSeq}`} card={currentCard} highlighted={phase === 'playing'} />
+                    </AnimatePresence>
                   </div>
                   <div className="escoba-card-wrap" style={{ opacity: 0.92 }}>
                     <span className="count-chip" style={{ marginBottom: '6px' }}>Mazo ({deck.length})</span>
@@ -557,7 +582,11 @@ export const HiLoGame = ({
           {(phase === 'betting' || phase === 'finished') && (
             <div className="siete-center">
               {phase === 'finished' && roundSummary && (
-                <div className={`siete-outcome-banner glass ${roundSummary.netProfit > 0 ? 'win' : roundSummary.netProfit === 0 ? 'draw' : 'lose'}`}>
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.94 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  className={`siete-outcome-banner glass ${roundSummary.netProfit > 0 ? 'win' : roundSummary.netProfit === 0 ? 'draw' : 'lose'}`}
+                >
                   <Trophy size={20} color={roundSummary.payout > 0 ? '#fbbf24' : '#94a3b8'} />
                   <div>
                     <strong>{roundSummary.title}</strong>
@@ -568,14 +597,17 @@ export const HiLoGame = ({
                       </strong>
                     </p>
                   </div>
-                </div>
+                  <button type="button" className="btn btn-gold inline-replay-btn" onClick={startStreak}>
+                    <RotateCcw size={15} /> Volver a Jugar
+                  </button>
+                </motion.div>
               )}
               <div className="chip-selector">
                 {BET_CHIPS.map((val) => (
                   <button
                     key={val}
                     type="button"
-                    className={`poker-chip ${bet === val ? 'active' : ''}`}
+                    className={`poker-chip chip-${val} ${bet === val ? 'active' : ''}`}
                     onClick={() => { playSfx('select'); setBet(val); }}
                   >
                     {val}
@@ -585,7 +617,7 @@ export const HiLoGame = ({
             </div>
           )}
 
-          <div className="action-bar glass" style={{ margin: 0 }}>
+          <div className="action-bar sticky-action-bar glass" style={{ margin: 0 }}>
             {phase === 'playing' ? (
               activeSeat?.isBot ? (
                 <span className="count-chip score-chip" style={{ padding: '10px 16px' }}>
@@ -622,7 +654,7 @@ export const HiLoGame = ({
             ) : (
               <button className="btn btn-gold" onClick={startStreak}>
                 {phase === 'finished' ? <RotateCcw size={16} /> : <Coins size={16} />}
-                Empezar Racha (🪙 {bet})
+                {phase === 'finished' ? `Volver a Jugar (🪙 ${bet})` : `Empezar Racha (🪙 ${bet})`}
               </button>
             )}
           </div>

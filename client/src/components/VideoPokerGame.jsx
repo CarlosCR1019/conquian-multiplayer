@@ -18,6 +18,7 @@ import {
 import { playSfx } from '../audio';
 import { EnglishCard } from './EnglishCard';
 import { TableSeatsSetup } from './TableSeatsSetup';
+import { VictoryConfetti, TableStamp } from './TableFx';
 import {
   JACKS_OR_BETTER_PAYTABLE,
   buildNextSeat,
@@ -55,13 +56,17 @@ export const VideoPokerGame = ({
   const [activeBet, setActiveBet] = useState(25);
   const [phase, setPhase] = useState('betting'); // betting | holding | finished
   const [turnIdx, setTurnIdx] = useState(0);
+  const [inspectSeatIdx, setInspectSeatIdx] = useState(0);
+  const [drawSeq, setDrawSeq] = useState(0);
   const [heldIndices, setHeldIndices] = useState([]);
   const [tableRanking, setTableRanking] = useState([]);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [coinFx, setCoinFx] = useState(null);
+  const [stamp, setStamp] = useState(null);
 
   const timerRef = useRef(null);
   const tokenRef = useRef(0);
+  const stampTimerRef = useRef(null);
 
   useEffect(() => {
     setSetupSeats((prev) =>
@@ -72,6 +77,7 @@ export const VideoPokerGame = ({
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
+      if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
     };
   }, []);
 
@@ -81,10 +87,19 @@ export const VideoPokerGame = ({
     setTimeout(() => setCoinFx((c) => (c?.id === id ? null : c)), 1600);
   };
 
+  const triggerStamp = (text, tone = 'gold') => {
+    const id = Date.now() + Math.random();
+    setStamp({ id, text, tone });
+    if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
+    stampTimerRef.current = setTimeout(() => setStamp(null), 1900);
+  };
+
   const openPlayersSetup = () => {
     tokenRef.current += 1;
     if (timerRef.current) clearTimeout(timerRef.current);
     setPhase('betting');
+    setTurnIdx(0);
+    setInspectSeatIdx(0);
     setTableRanking([]);
     setScreen('setup');
   };
@@ -111,6 +126,8 @@ export const VideoPokerGame = ({
     setSeats(nextSeats);
     setTableRanking([]);
     setHeldIndices([]);
+    setTurnIdx(0);
+    setInspectSeatIdx(0);
     setPhase('betting');
     setScreen('table');
     playSfx('select');
@@ -140,6 +157,11 @@ export const VideoPokerGame = ({
       onChangeCoins((prev) => prev + totalCredit);
       showCoinFx(`+${totalCredit}`, 'win');
       playSfx((p0Seat?.evalResult?.multiplier || 0) >= 25 ? 'conquian' : 'win');
+      if (p0Payout > 0) {
+        triggerStamp(`🎰 ${p0Seat.evalResult.rankName} (+${totalCredit} 🪙)`, 'gold');
+      } else if (isTableTop) {
+        triggerStamp(`🏆 Mejor Mano en Mesa (+25 🪙)`, 'emerald');
+      }
     } else {
       playSfx('lose');
     }
@@ -150,6 +172,8 @@ export const VideoPokerGame = ({
       xpGain: totalCredit > 0 ? 20 + (p0Seat?.evalResult?.multiplier || 1) : 8
     });
 
+    setTurnIdx(0);
+    setInspectSeatIdx(0);
     setTableRanking(ranked);
     setPhase('finished');
   };
@@ -231,6 +255,9 @@ export const VideoPokerGame = ({
     });
 
     setActiveBet(committed);
+    setTurnIdx(0);
+    setInspectSeatIdx(0);
+    setDrawSeq((q) => q + 1);
     setSeats(dealtSeats);
     setTableRanking([]);
     playSfx('deal');
@@ -270,6 +297,7 @@ export const VideoPokerGame = ({
         : s
     );
 
+    setDrawSeq((q) => q + 1);
     setSeats(updatedSeats);
     playSfx('flip');
     advanceSeatTurn(updatedSeats, turnIdx + 1, activeBet, matchTok);
@@ -328,12 +356,23 @@ export const VideoPokerGame = ({
   }
 
   const activeSeat = seats[turnIdx] || seats[0];
-  const activeHand = activeSeat?.hand || [];
-  const liveEval = activeHand.length === 5 ? evaluateJacksOrBetter(activeHand) : null;
+  const displaySeat = phase === 'finished' ? (seats[inspectSeatIdx] || seats[0]) : activeSeat;
+  const displayHand = displaySeat?.hand || [];
+  const liveEval = displayHand.length === 5 ? evaluateJacksOrBetter(displayHand) : null;
   const p0Eval = seats[0]?.evalResult;
+  const tableWinBonus =
+    tableRanking.length > 1 &&
+    tableRanking[0]?.idx === 0 &&
+    comparePokerHands(tableRanking[0].pokerEval, tableRanking[1].pokerEval) > 0
+      ? 25
+      : 0;
+  const p0TotalReturn = (p0Eval?.payout || 0) + tableWinBonus;
+  const displayEval = displaySeat?.evalResult;
 
   return (
     <div className="app-container" data-theme={theme} data-table={equippedTable}>
+      <VictoryConfetti active={phase === 'finished' && p0TotalReturn > activeBet} />
+      <TableStamp stamp={stamp} />
       <div className="game-table">
         <header className="top-bar glass" style={{ borderRadius: 0 }}>
           <div className="top-bar-left">
@@ -420,21 +459,32 @@ export const VideoPokerGame = ({
 
           {seats.length > 1 && (
             <div className="table-seats-bar">
-              {seats.map((s, idx) => (
-                <div
-                  key={s.id}
-                  className={`waiting-seat glass ${phase === 'holding' && idx === turnIdx ? 'me' : ''}`}
-                  style={{ padding: '8px 12px', flex: '1 1 160px' }}
-                >
-                  <span>{s.isBot ? '🤖' : '🙋'}</span>
-                  <div style={{ textAlign: 'left', flex: 1 }}>
-                    <strong style={{ fontSize: '0.88rem' }}>{s.name}</strong>
-                    <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-                      {s.evalResult ? `${s.evalResult.rankName} (🪙 ${s.evalResult.payout})` : phase === 'holding' && idx === turnIdx ? 'En turno' : 'Esperando'}
+              {seats.map((s, idx) => {
+                const isSelectedSeat = phase === 'finished' ? idx === inspectSeatIdx : phase === 'holding' && idx === turnIdx;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    disabled={phase !== 'finished'}
+                    onClick={() => {
+                      if (phase !== 'finished') return;
+                      playSfx('select');
+                      setInspectSeatIdx(idx);
+                    }}
+                    className={`waiting-seat glass seat-inspect-btn ${isSelectedSeat ? 'me' : ''}`}
+                    style={{ padding: '8px 12px', flex: '1 1 160px', textAlign: 'left' }}
+                    title={phase === 'finished' ? `Ver cartas de ${s.name}` : undefined}
+                  >
+                    <span>{s.isBot ? '🤖' : '🙋'}</span>
+                    <div style={{ textAlign: 'left', flex: 1 }}>
+                      <strong style={{ fontSize: '0.88rem' }}>{s.name}</strong>
+                      <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+                        {s.evalResult ? `${s.evalResult.rankName} (🪙 ${s.evalResult.payout})` : phase === 'holding' && idx === turnIdx ? 'En turno' : 'Esperando'}
+                      </div>
                     </div>
-                  </div>
-                </div>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -445,11 +495,11 @@ export const VideoPokerGame = ({
                   ? (activeSeat.isBot
                     ? `🤖 Turno automático de ${activeSeat.name}...`
                     : `🙋 Turno de ${activeSeat.name} — Toca las cartas a GUARDAR`)
-                  : `Mano de ${seats[0]?.name || 'Jugador'}`}
+                  : `Mano de ${displaySeat?.name || 'Jugador'}${phase === 'finished' && seats.length > 1 ? ` · Toca un asiento arriba para inspeccionar` : ''}`}
               </span>
-              {phase === 'finished' && p0Eval ? (
-                <span className={`count-chip ${p0Eval.payout > 0 ? 'selected-chip' : 'danger-chip'}`}>
-                  {p0Eval.rankName} {p0Eval.payout > 0 ? `(+${p0Eval.payout} 🪙)` : ''}
+              {phase === 'finished' && displayEval ? (
+                <span className={`count-chip ${displayEval.payout > 0 ? 'selected-chip' : 'danger-chip'}`}>
+                  {displayEval.rankName} {displayEval.payout > 0 ? `(+${displayEval.payout} 🪙)` : ''}
                 </span>
               ) : liveEval && (
                 <span className="count-chip score-chip">{liveEval.rankName}</span>
@@ -457,17 +507,22 @@ export const VideoPokerGame = ({
             </div>
 
             <div className="siete-cards-row">
-              {activeHand.length === 0 ? (
+              {displayHand.length === 0 ? (
                 <div className="siete-placeholder">Elige tu apuesta y pulsa &ldquo;Repartir 5 Cartas&rdquo;</div>
               ) : (
-                activeHand.map((card, i) => {
+                displayHand.map((card, i) => {
                   const held = heldIndices.includes(i);
                   return (
-                    <div key={`${card.id}-${i}`} className="escoba-card-wrap">
+                    <div key={`${card.id}-${displaySeat?.id}-${drawSeq}`} className="escoba-card-wrap">
                       {phase === 'holding' && !activeSeat?.isBot && (
-                        <span className={`hold-tag ${held ? 'active' : ''}`}>
+                        <motion.span
+                          key={`${i}-${held}`}
+                          initial={{ scale: 0.85 }}
+                          animate={{ scale: held ? 1.08 : 1 }}
+                          className={`hold-tag ${held ? 'active' : ''}`}
+                        >
                           {held ? 'GUARDAR ✓' : 'CAMBIAR'}
-                        </span>
+                        </motion.span>
                       )}
                       <EnglishCard
                         card={card}
@@ -488,7 +543,7 @@ export const VideoPokerGame = ({
               <div className="section-label"><Trophy size={15} /> Marcador de la Mesa</div>
               <div className="standings-list">
                 {tableRanking.map((r, pos) => (
-                  <div key={r.id} className="standing-row">
+                  <div key={r.id} className={`standing-row ${r.idx === inspectSeatIdx ? 'me' : ''}`}>
                     <span>#{pos + 1} {r.isBot ? '🤖' : '🙋'} <strong>{r.name}</strong></span>
                     <span>{r.pokerEval?.name} · 🪙 {r.payout}{pos === 0 && r.idx === 0 ? ' (+25 bono)' : ''}</span>
                   </div>
@@ -497,48 +552,34 @@ export const VideoPokerGame = ({
             </div>
           )}
 
-          {(phase === 'betting' || phase === 'finished') && (
-            <div className="siete-center">
-              {p0Eval && (() => {
-                const tableWinBonus =
-                  tableRanking.length > 1 &&
-                  tableRanking[0]?.idx === 0 &&
-                  comparePokerHands(tableRanking[0].pokerEval, tableRanking[1].pokerEval) > 0
-                    ? 25
-                    : 0;
-                const totalReturn = p0Eval.payout + tableWinBonus;
-                const netProfit = totalReturn - activeBet;
-                return (
-                  <div className={`siete-outcome-banner glass ${totalReturn > activeBet ? 'win' : netProfit === 0 ? 'draw' : 'lose'}`}>
-                    <Trophy size={20} color={totalReturn > 0 ? '#fbbf24' : '#94a3b8'} />
-                    <div>
-                      <strong>{p0Eval.rankName}</strong>
-                      <p className="economy-line">
-                        Apostaste 🪙 {activeBet} · Retorno 🪙 {totalReturn} ·{' '}
-                        <strong style={{ color: netProfit > 0 ? '#34d399' : netProfit === 0 ? '#fde68a' : '#fca5a5' }}>
-                          Neto {netProfit >= 0 ? `+${netProfit}` : netProfit} 🪙
-                        </strong>
-                      </p>
-                    </div>
+          {phase === 'finished' && p0Eval && (() => {
+            const netProfit = p0TotalReturn - activeBet;
+            return (
+              <div className="siete-center">
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.94 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  className={`siete-outcome-banner glass ${p0TotalReturn > activeBet ? 'win' : netProfit === 0 ? 'draw' : 'lose'}`}
+                >
+                  <Trophy size={20} color={p0TotalReturn > 0 ? '#fbbf24' : '#94a3b8'} />
+                  <div>
+                    <strong>{p0Eval.rankName}</strong>
+                    <p className="economy-line">
+                      Apostaste 🪙 {activeBet} · Retorno 🪙 {p0TotalReturn} ·{' '}
+                      <strong style={{ color: netProfit > 0 ? '#34d399' : netProfit === 0 ? '#fde68a' : '#fca5a5' }}>
+                        Neto {netProfit >= 0 ? `+${netProfit}` : netProfit} 🪙
+                      </strong>
+                    </p>
                   </div>
-                );
-              })()}
-              <div className="chip-selector">
-                {BET_CHIPS.map((val) => (
-                  <button
-                    key={val}
-                    type="button"
-                    className={`poker-chip ${bet === val ? 'active' : ''}`}
-                    onClick={() => { playSfx('select'); setBet(val); }}
-                  >
-                    {val}
+                  <button type="button" className="btn btn-gold inline-replay-btn" onClick={dealHand}>
+                    <RotateCcw size={15} /> Volver a Jugar
                   </button>
-                ))}
+                </motion.div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
-          <div className="action-bar glass" style={{ margin: 0 }}>
+          <div className="action-bar sticky-action-bar glass" style={{ margin: 0, gap: '12px' }}>
             {phase === 'holding' ? (
               activeSeat?.isBot ? (
                 <span className="count-chip score-chip" style={{ padding: '10px 16px' }}>
@@ -550,10 +591,25 @@ export const VideoPokerGame = ({
                 </button>
               )
             ) : (
-              <button className="btn btn-gold" onClick={dealHand}>
-                {phase === 'finished' ? <RotateCcw size={16} /> : <Coins size={16} />}
-                Repartir 5 Cartas (🪙 {bet})
-              </button>
+              <>
+                <div className="chip-selector" style={{ gap: '8px' }}>
+                  {BET_CHIPS.map((val) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={`poker-chip chip-${val} ${bet === val ? 'active' : ''}`}
+                      style={{ width: '42px', height: '42px', fontSize: '0.8rem' }}
+                      onClick={() => { playSfx('select'); setBet(val); }}
+                    >
+                      {val}
+                    </button>
+                  ))}
+                </div>
+                <button className="btn btn-gold" onClick={dealHand}>
+                  {phase === 'finished' ? <RotateCcw size={16} /> : <Coins size={16} />}
+                  {phase === 'finished' ? `Volver a Jugar (🪙 ${bet})` : `Repartir 5 Cartas (🪙 ${bet})`}
+                </button>
+              </>
             )}
           </div>
         </div>

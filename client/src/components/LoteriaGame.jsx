@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { playSfx } from '../audio';
 import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
+import { VictoryConfetti } from './TableFx';
 import {
   LOTERIA_CARDS,
   LOTERIA_WIN_MODES,
@@ -690,6 +691,7 @@ export const LoteriaGame = ({
         <AnimatePresence>
           {displayFinished && (
             <motion.div className="modal-backdrop gameover-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+              <VictoryConfetti active={isWin} />
               <motion.div className="modal-card glass gameover-card" initial={{ scale: 0.9 }} animate={{ scale: 1 }}>
                 <div className="gameover-badge"><Trophy size={40} color={isWin ? '#fbbf24' : '#94a3b8'} /></div>
                 <h1 style={{ fontSize: '2.4rem', color: isWin ? '#10b981' : isDraw ? '#eab308' : '#ef4444' }}>
@@ -717,11 +719,9 @@ export const LoteriaGame = ({
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '18px' }}>
                   {isOnline ? (
                     <>
-                      {myId === onlineRoom.hostId && (
-                        <button className="btn btn-gold" onClick={() => socket.emit('startLoteriaRoom', { roomId: onlineRoom.id })}>
-                          <RotateCcw size={16} /> Jugar Otra
-                        </button>
-                      )}
+                      <button className="btn btn-gold" onClick={() => socket.emit('startLoteriaRoom', { roomId: onlineRoom.id })}>
+                        <RotateCcw size={16} /> Jugar Otra
+                      </button>
                       <button className="btn btn-ghost" onClick={onLeaveRoom}>Salir de Sala</button>
                     </>
                   ) : (
@@ -745,18 +745,22 @@ export const LoteriaGame = ({
               </div>
 
               {currentCard && (
-                <motion.div
-                  key={currentCard.id}
-                  initial={{ opacity: 0, scale: 0.86, rotate: -3 }}
-                  animate={{ opacity: 1, scale: 1, rotate: 0 }}
-                  className="loteria-called-card"
-                  style={{ background: currentCard.bg, borderColor: currentCard.accent }}
-                >
-                  <span className="loteria-card-id" style={{ color: currentCard.accent }}>#{currentCard.id}</span>
-                  <span className="loteria-card-emoji">{currentCard.emoji}</span>
-                  <strong className="loteria-card-title">{currentCard.name}</strong>
-                  <span className="loteria-card-verso">&ldquo;{currentCard.verso}&rdquo;</span>
-                </motion.div>
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={currentCard.id}
+                    initial={{ opacity: 0, scale: 0.84, rotateY: -75 }}
+                    animate={{ opacity: 1, scale: 1, rotateY: 0 }}
+                    exit={{ opacity: 0, scale: 0.86, rotateY: 55 }}
+                    transition={{ type: 'spring', stiffness: 320, damping: 22 }}
+                    className="loteria-called-card"
+                    style={{ background: currentCard.bg, borderColor: currentCard.accent }}
+                  >
+                    <span className="loteria-card-id" style={{ color: currentCard.accent }}>#{currentCard.id}</span>
+                    <span className="loteria-card-emoji">{currentCard.emoji}</span>
+                    <strong className="loteria-card-title">{currentCard.name}</strong>
+                    <span className="loteria-card-verso">&ldquo;{currentCard.verso}&rdquo;</span>
+                  </motion.div>
+                </AnimatePresence>
               )}
 
               {displayCalledCards.length > 1 && (
@@ -805,13 +809,26 @@ export const LoteriaGame = ({
                     <span className="loteria-cell-num" style={{ color: c.accent }}>{c.id}</span>
                     <span className="loteria-cell-emoji">{c.emoji}</span>
                     <span className="loteria-cell-name">{c.name}</span>
-                    {isMarked && <span className="loteria-bean">🫘</span>}
+                    <AnimatePresence>
+                      {isMarked && (
+                        <motion.span
+                          key="bean"
+                          initial={{ scale: 2.1, opacity: 0, rotate: -20 }}
+                          animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                          exit={{ scale: 0.4, opacity: 0 }}
+                          transition={{ type: 'spring', stiffness: 420, damping: 20 }}
+                          className="loteria-bean"
+                        >
+                          🫘
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
                   </button>
                 );
               })}
             </div>
 
-            <div className="action-bar" style={{ marginTop: '12px', justifyContent: 'center' }}>
+            <div className="action-bar sticky-action-bar glass" style={{ marginTop: '12px', justifyContent: 'center' }}>
               <button
                 type="button"
                 className={`btn btn-gold ${playerHasPattern ? 'pulse-btn' : ''}`}

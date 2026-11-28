@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { playSfx } from '../audio';
 import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
+import { VictoryConfetti } from './TableFx';
 import { DIFFICULTIES } from '../utils/gameHelpers';
 import {
   chooseDominoAIMove,
@@ -52,7 +53,7 @@ const DominoHalf = ({ pips }) => {
     <div className="domino-half">
       <div className="domino-pips">
         {Array.from({ length: 9 }, (_, i) => (
-          <span key={i} className={`domino-pip ${active.includes(i) ? 'on' : ''}`} />
+          <span key={i} className={`domino-pip ${active.includes(i) ? `on pip-v${pips}` : ''}`} />
         ))}
       </div>
     </div>
@@ -68,8 +69,14 @@ const DominoTileView = ({
   onClick,
   disabled = false
 }) => (
-  <button
+  <motion.button
     type="button"
+    layout
+    initial={{ opacity: 0, scale: 0.72, y: -12 }}
+    animate={{ opacity: 1, scale: selected ? 1.06 : 1, y: selected ? -8 : 0 }}
+    whileHover={!disabled ? { y: selected ? -10 : -5, scale: 1.05 } : undefined}
+    whileTap={!disabled ? { scale: 0.94 } : undefined}
+    transition={{ type: 'spring', stiffness: 360, damping: 24 }}
     disabled={disabled}
     onClick={onClick}
     className={`domino-tile ${horizontal ? 'horizontal' : 'vertical'} ${selected ? 'selected' : ''} ${playable ? 'playable' : ''} ${compact ? 'compact' : ''}`}
@@ -77,7 +84,7 @@ const DominoTileView = ({
     <DominoHalf pips={tile.left} />
     <span className="domino-divider" />
     <DominoHalf pips={tile.right} />
-  </button>
+  </motion.button>
 );
 
 export const DominoGame = ({
@@ -696,6 +703,7 @@ export const DominoGame = ({
         <AnimatePresence>
           {displayFinished && (
             <motion.div className="modal-backdrop gameover-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+              <VictoryConfetti active={isWin} />
               <motion.div className="modal-card glass gameover-card" initial={{ scale: 0.9 }} animate={{ scale: 1 }}>
                 <div className="gameover-badge"><Trophy size={40} color={isWin ? '#fbbf24' : '#94a3b8'} /></div>
                 <h1 style={{ fontSize: '2.3rem', color: isWin ? '#10b981' : isDraw ? '#eab308' : '#ef4444' }}>
@@ -734,11 +742,9 @@ export const DominoGame = ({
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '18px' }}>
                   {isOnline ? (
                     <>
-                      {myId === onlineRoom.hostId && (
-                        <button className="btn btn-gold" onClick={() => socket.emit('startDominoRoom', { roomId: onlineRoom.id })}>
-                          <RotateCcw size={16} /> Revancha
-                        </button>
-                      )}
+                      <button className="btn btn-gold" onClick={() => socket.emit('startDominoRoom', { roomId: onlineRoom.id })}>
+                        <RotateCcw size={16} /> Revancha
+                      </button>
                       <button className="btn btn-ghost" onClick={onLeaveRoom}>Salir de Sala</button>
                     </>
                   ) : (
@@ -796,15 +802,17 @@ export const DominoGame = ({
             {activeChain.length === 0 ? (
               <div className="siete-placeholder">La mesa está limpia — coloca la primera ficha</div>
             ) : (
-              activeChain.map((tile) => (
-                <DominoTileView
-                  key={tile.id}
-                  tile={tile}
-                  horizontal={!tile.isDouble}
-                  compact={true}
-                  disabled={true}
-                />
-              ))
+              <AnimatePresence>
+                {activeChain.map((tile) => (
+                  <DominoTileView
+                    key={tile.id}
+                    tile={tile}
+                    horizontal={!tile.isDouble}
+                    compact={true}
+                    disabled={true}
+                  />
+                ))}
+              </AnimatePresence>
             )}
           </div>
 
@@ -823,7 +831,7 @@ export const DominoGame = ({
 
         {/* ACTION BAR WHEN STUCK */}
         {isMyTurn && !humanHasMove && (
-          <div className="action-bar glass">
+          <div className="action-bar sticky-action-bar glass">
             {displayBoneyardCount > 0 ? (
               <button className="btn btn-gold pulse-btn" onClick={handleDrawFromBoneyard}>
                 Robar del Pozo ({displayBoneyardCount} disponibles)

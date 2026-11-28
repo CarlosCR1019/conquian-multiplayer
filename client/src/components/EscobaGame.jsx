@@ -23,6 +23,7 @@ import {
 import { playSfx } from '../audio';
 import { PlayingCard } from './PlayingCard';
 import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
+import { VictoryConfetti } from './TableFx';
 import {
   DIFFICULTIES,
   REACTION_EMOJIS,
@@ -550,6 +551,7 @@ export const EscobaGame = ({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
             >
+              <VictoryConfetti active={isWinner} />
               <motion.div
                 className="modal-card glass gameover-card escoba-score-modal"
                 initial={{ opacity: 0, scale: 0.88 }}
@@ -734,7 +736,7 @@ export const EscobaGame = ({
 
         {/* ACTION BAR */}
         {room.phase === 'playing' && !room.winner && (
-          <div className="action-bar glass">
+          <div className="action-bar sticky-action-bar glass">
             <button
               className={`btn btn-emerald ${canCapture ? 'pulse-btn' : ''}`}
               disabled={!canCapture}

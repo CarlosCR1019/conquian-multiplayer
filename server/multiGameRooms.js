@@ -1220,6 +1220,10 @@ const registerMultiGameHandlers = ({
   socket.on('startBriscaRoom', ({ roomId }, callback) => {
     const room = rooms[roomId];
     if (!room || room.gameType !== 'brisca') return callback?.({ success: false, error: 'Sala no válida.' });
+    if (!room.players[socket.id]) return callback?.({ success: false, error: 'No perteneces a esta sala.' });
+    if (room.hostId && room.hostId !== socket.id && room.phase !== 'lobby' && !room.winner) {
+      return callback?.({ success: false, error: 'Solo el anfitrión puede reiniciar la partida en curso.' });
+    }
     const pIds = Object.keys(room.players);
     if (pIds.length < 2) return callback?.({ success: false, error: 'Necesitas al menos 2 jugadores.' });
 
@@ -1275,6 +1279,10 @@ const registerMultiGameHandlers = ({
   socket.on('startDominoRoom', ({ roomId }, callback) => {
     const room = rooms[roomId];
     if (!room || room.gameType !== 'domino') return callback?.({ success: false, error: 'Sala no válida.' });
+    if (!room.players[socket.id]) return callback?.({ success: false, error: 'No perteneces a esta sala.' });
+    if (room.hostId && room.hostId !== socket.id && room.phase !== 'lobby' && !room.winner) {
+      return callback?.({ success: false, error: 'Solo el anfitrión puede reiniciar la partida en curso.' });
+    }
     const pIds = Object.keys(room.players);
     if (pIds.length < 2) return callback?.({ success: false, error: 'Necesitas al menos 2 jugadores.' });
 
@@ -1403,6 +1411,10 @@ const registerMultiGameHandlers = ({
   socket.on('startLoteriaRoom', ({ roomId, winMode, speedMs }, callback) => {
     const room = rooms[roomId];
     if (!room || room.gameType !== 'loteria') return callback?.({ success: false, error: 'Sala no válida.' });
+    if (!room.players[socket.id]) return callback?.({ success: false, error: 'No perteneces a esta sala.' });
+    if (room.hostId && room.hostId !== socket.id && room.phase !== 'lobby' && !room.winner) {
+      return callback?.({ success: false, error: 'Solo el anfitrión puede reiniciar la partida en curso.' });
+    }
     if (Object.keys(room.players).length < 2) return callback?.({ success: false, error: 'Necesitas al menos 2 jugadores.' });
 
     cleanupPartyRoomTimers(room);
@@ -1531,6 +1543,10 @@ const registerMultiGameHandlers = ({
   socket.on('startPokerRoom', ({ roomId }, callback) => {
     const room = rooms[roomId];
     if (!room || room.gameType !== 'poker') return callback?.({ success: false, error: 'Sala no válida.' });
+    if (!room.players[socket.id]) return callback?.({ success: false, error: 'No perteneces a esta sala.' });
+    if (room.hostId && room.hostId !== socket.id && room.phase !== 'lobby' && !room.winner) {
+      return callback?.({ success: false, error: 'Solo el anfitrión puede reiniciar la partida en curso.' });
+    }
     if (Object.keys(room.players).length < 2) return callback?.({ success: false, error: 'Necesitas al menos 2 jugadores.' });
 
     cleanupPartyRoomTimers(room);
@@ -1551,7 +1567,7 @@ const registerMultiGameHandlers = ({
 
   socket.on('nextPokerHand', ({ roomId }, callback) => {
     const room = rooms[roomId];
-    if (!room || room.gameType !== 'poker' || room.winner || room.phase !== 'showdown') {
+    if (!room || room.gameType !== 'poker' || !room.players[socket.id] || room.winner || room.phase !== 'showdown') {
       return callback?.({ success: false, error: 'No se puede iniciar siguiente mano ahora.' });
     }
     dealPokerHandOnServer(room);
