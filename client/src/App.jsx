@@ -7,14 +7,17 @@ import {
   Check,
   Copy,
   Layers,
+  Lightbulb,
   LogOut,
   Moon,
+  Palette,
   Plus,
   RotateCcw,
   SkipForward,
   Sparkles,
   Sun,
   Swords,
+  Trophy,
   Volume2,
   VolumeX
 } from 'lucide-react';
@@ -22,6 +25,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { playSfx, isMuted as getInitialMuted, toggleMute as toggleAudioMute } from './audio';
 import { PlayingCard } from './components/PlayingCard';
 import { Lobby } from './components/Lobby';
+import { ShopModal } from './components/ShopModal';
 import {
   ConfirmModal,
   GameOverModal,
@@ -29,7 +33,10 @@ import {
   ToastContainer
 } from './components/GameModals';
 import {
+  REACTION_EMOJIS,
+  canDeclareConquian,
   canExtendMeld,
+  findSuggestedMove,
   getDifficultyMeta,
   isValidMeld,
   sortHand
@@ -41,11 +48,32 @@ const SOCKET_URL = import.meta.env.PROD ? window.location.origin : 'http://local
 const SOCKET_PATH = import.meta.env.PROD && isConquianSubpath ? '/conquian/socket.io' : '/socket.io';
 const socket = io(SOCKET_URL, { path: SOCKET_PATH });
 
+const getOrCreatePlayerToken = () => {
+  let token = localStorage.getItem('conquian_token');
+  if (!token) {
+    token = (typeof crypto !== 'undefined' && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem('conquian_token', token);
+  }
+  return token;
+};
+
+const getCardRotation = (cardId) => {
+  if (!cardId) return 0;
+  let hash = 0;
+  for (let i = 0; i < cardId.length; i++) {
+    hash = (hash * 31 + cardId.charCodeAt(i)) % 997;
+  }
+  return (hash % 9) - 4;
+};
+
 function App() {
   const [inLobby, setInLobby] = useState(true);
   const [room, setRoom] = useState(null);
   const [myId, setMyId] = useState(() => socket.id || '');
   const [playerName, setPlayerName] = useState(() => localStorage.getItem('conquian_username') || '');
+  const [playerToken] = useState(() => getOrCreatePlayerToken());
   const [roomInput, setRoomInput] = useState('');
   const [difficulty, setDifficulty] = useState(() => localStorage.getItem('conquian_difficulty') || 'medium');
   const [gameMode, setGameMode] = useState(() => localStorage.getItem('conquian_gamemode') || 'classic');
@@ -60,13 +88,28 @@ function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('conquian_theme') || 'dark');
   const [muted, setMuted] = useState(() => getInitialMuted());
 
+  const [unlockedItems, setUnlockedItems] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('conquian_unlocked') || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  });
+  const [equippedBack, setEquippedBack] = useState(() => localStorage.getItem('conquian_back') || 'classic');
+  const [equippedTable, setEquippedTable] = useState(() => localStorage.getItem('conquian_table') || 'emerald');
+
   const [selectedHandIds, setSelectedHandIds] = useState([]);
+  const [selectedTableIds, setSelectedTableIds] = useState([]);
   const [selectedDiscard, setSelectedDiscard] = useState(false);
   const [sortMode, setSortMode] = useState('suit');
   const [dragOverZone, setDragOverZone] = useState(null);
 
   const [toasts, setToasts] = useState([]);
+  const [reactions, setReactions] = useState([]);
+  const [meldStamp, setMeldStamp] = useState(null);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [shopOpen, setShopOpen] = useState(false);
   const [confirmState, setConfirmState] = useState({ open: false });
   const [coinPopup, setCoinPopup] = useState(null);
   const [xpSnapshot, setXpSnapshot] = useState({ before: 0, after: 0 });
@@ -107,6 +150,18 @@ function App() {
     localStorage.setItem('conquian_streak', String(stats.streak));
   }, [stats]);
 
+  useEffect(() => {
+    localStorage.setItem('conquian_unlocked', JSON.stringify(unlockedItems));
+  }, [unlockedItems]);
+
+  useEffect(() => {
+    localStorage.setItem('conquian_back', equippedBack);
+  }, [equippedBack]);
+
+  useEffect(() => {
+    localStorage.setItem('conquian_table', equippedTable);
+  }, [equippedTable]);
+
   const addToast = useCallback((message, type = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
@@ -124,9 +179,38 @@ function App() {
     setTimeout(() => setCoinPopup(null), 1600);
   }, []);
 
+  const triggerMeldStamp = useCallback((text) => {
+    const id = Date.now();
+    setMeldStamp({ id, text });
+    setTimeout(() => {
+      setMeldStamp((curr) => (curr?.id === id ? null : curr));
+    }, 1350);
+  }, []);
+
   useEffect(() => {
+    const attemptAutoRejoin = () => {
+      try {
+        const raw = localStorage.getItem('conquian_active_room');
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        if (!saved?.roomId || saved.isBotMatch) return;
+        socket.emit('rejoinRoom', { roomId: saved.roomId, playerToken }, (res) => {
+          if (res?.success && res.room) {
+            setRoom(res.room);
+            setInLobby(false);
+            addToast(`¡Reconectado a la sala ${saved.roomId}!`, 'success');
+          } else {
+            localStorage.removeItem('conquian_active_room');
+          }
+        });
+      } catch {
+        localStorage.removeItem('conquian_active_room');
+      }
+    };
+
     const onConnect = () => {
       setMyId(socket.id);
+      attemptAutoRejoin();
     };
 
     const onActionError = ({ message }) => {
@@ -136,8 +220,26 @@ function App() {
       }
     };
 
+    const onReaction = (payload) => {
+      if (!payload?.emoji) return;
+      playSfx('select');
+      setReactions((prev) => [...prev.slice(-5), payload]);
+      setTimeout(() => {
+        setReactions((prev) => prev.filter((r) => r.id !== payload.id));
+      }, 2600);
+    };
+
     const onRoomUpdated = (updatedRoom) => {
       setRoom(updatedRoom);
+
+      if (!updatedRoom.isBotMatch && updatedRoom.id && !updatedRoom.winner) {
+        localStorage.setItem(
+          'conquian_active_room',
+          JSON.stringify({ roomId: updatedRoom.id, isBotMatch: false })
+        );
+      } else if (updatedRoom.winner) {
+        localStorage.removeItem('conquian_active_room');
+      }
 
       const activeId = socket.id;
       const myPlayer = updatedRoom.players?.[activeId];
@@ -145,17 +247,27 @@ function App() {
         const myIds = new Set(myPlayer.hand.map((c) => c.id));
         setSelectedHandIds((prev) => prev.filter((id) => myIds.has(id)));
       }
+      if (updatedRoom.table) {
+        const myTableIds = new Set(
+          updatedRoom.table.filter((g) => g.ownerId === activeId).flatMap((g) => g.cards.map((c) => c.id))
+        );
+        setSelectedTableIds((prev) => prev.filter((id) => myTableIds.has(id)));
+      }
       if (updatedRoom.currentTurn !== activeId || updatedRoom.phase !== 'playing') {
         setSelectedDiscard(false);
       }
 
-      // Play subtle cues for melds and turn changes
       if (updatedRoom.lastAction?.id && updatedRoom.lastAction.id !== prevActionIdRef.current) {
         prevActionIdRef.current = updatedRoom.lastAction.id;
         if (updatedRoom.lastAction.type === 'meld' && !updatedRoom.winner) {
           playSfx('meld');
+          triggerMeldStamp(updatedRoom.lastAction.text);
+        } else if (updatedRoom.lastAction.type === 'conquian') {
+          playSfx('conquian');
+          triggerMeldStamp('🏆 ¡CONQUIÁN!');
         }
       }
+
       if (
         updatedRoom.phase === 'playing' &&
         !updatedRoom.winner &&
@@ -166,7 +278,6 @@ function App() {
       }
       prevTurnRef.current = updatedRoom.currentTurn;
 
-      // End-of-game rewards (awarded strictly once per gameId)
       if (updatedRoom.winner && updatedRoom.gameId && updatedRoom.gameId !== awardedGameIdRef.current) {
         awardedGameIdRef.current = updatedRoom.gameId;
         const currentXp = xpRef.current;
@@ -205,17 +316,22 @@ function App() {
       }
     };
 
-    if (socket.connected) setMyId(socket.id);
+    if (socket.connected) {
+      setMyId(socket.id);
+      attemptAutoRejoin();
+    }
     socket.on('connect', onConnect);
     socket.on('roomUpdated', onRoomUpdated);
     socket.on('actionError', onActionError);
+    socket.on('reaction', onReaction);
 
     return () => {
       socket.off('connect', onConnect);
       socket.off('roomUpdated', onRoomUpdated);
       socket.off('actionError', onActionError);
+      socket.off('reaction', onReaction);
     };
-  }, [addToast, triggerCoinPopup]);
+  }, [addToast, playerToken, triggerCoinPopup, triggerMeldStamp]);
 
   const handleSaveName = (name) => {
     setPlayerName(name);
@@ -228,11 +344,36 @@ function App() {
     if (!nextMuted) playSfx('select');
   };
 
+  const handleShopAction = (kind, item) => {
+    const itemKey = `${kind}:${item.id}`;
+    const alreadyOwned = item.price === 0 || unlockedItems.includes(itemKey);
+
+    if (!alreadyOwned) {
+      if (coins < item.price) {
+        playSfx('error');
+        return addToast('No tienes suficientes monedas para desbloquearlo.', 'warning');
+      }
+      setCoins((c) => c - item.price);
+      setUnlockedItems((prev) => [...prev, itemKey]);
+      playSfx('coin');
+      addToast(`¡Desbloqueaste "${item.name}"!`, 'success');
+    } else {
+      playSfx('select');
+    }
+
+    if (kind === 'back') {
+      setEquippedBack(item.id);
+    } else if (kind === 'table') {
+      setEquippedTable(item.id);
+    }
+  };
+
   const createRoom = () => {
     if (!playerName) return addToast('Ingresa tu nombre primero.', 'warning');
     const roomId = Math.random().toString(36).substring(2, 6).toUpperCase();
-    socket.emit('createRoom', { roomId, playerName, isBotMatch: false, gameMode }, (res) => {
+    socket.emit('createRoom', { roomId, playerName, isBotMatch: false, gameMode, playerToken }, (res) => {
       if (res?.success) {
+        localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: false }));
         setRoom(res.room);
         setInLobby(false);
         addToast(`Sala ${roomId} creada. ¡Comparte el código!`, 'success');
@@ -247,9 +388,10 @@ function App() {
     const roomId = 'BOT-' + Math.random().toString(36).substring(2, 6).toUpperCase();
     socket.emit(
       'createRoom',
-      { roomId, playerName, isBotMatch: true, difficulty, gameMode },
+      { roomId, playerName, isBotMatch: true, difficulty, gameMode, playerToken },
       (res) => {
         if (res?.success) {
+          localStorage.removeItem('conquian_active_room');
           setRoom(res.room);
           setInLobby(false);
           const diffMeta = getDifficultyMeta(difficulty);
@@ -265,8 +407,9 @@ function App() {
     if (!playerName) return addToast('Ingresa tu nombre primero.', 'warning');
     const cleanCode = roomInput.trim().toUpperCase();
     if (!cleanCode) return addToast('Ingresa el código de la sala.', 'warning');
-    socket.emit('joinRoom', { roomId: cleanCode, playerName }, (res) => {
+    socket.emit('joinRoom', { roomId: cleanCode, playerName, playerToken }, (res) => {
       if (res?.success) {
+        localStorage.setItem('conquian_active_room', JSON.stringify({ roomId: cleanCode, isBotMatch: false }));
         setRoom(res.room);
         setInLobby(false);
         addToast(`Te uniste a la sala ${cleanCode}.`, 'success');
@@ -280,8 +423,10 @@ function App() {
     if (room) {
       socket.emit('leaveRoom', { roomId: room.id });
     }
+    localStorage.removeItem('conquian_active_room');
     setRoom(null);
     setSelectedHandIds([]);
+    setSelectedTableIds([]);
     setSelectedDiscard(false);
     setInLobby(true);
     setConfirmState({ open: false });
@@ -319,6 +464,7 @@ function App() {
     setCoins(currentCoins - stake);
     triggerCoinPopup(`-${stake}`);
     setSelectedHandIds([]);
+    setSelectedTableIds([]);
     setSelectedDiscard(false);
     playSfx('deal');
     socket.emit('dealCards', { roomId: room.id });
@@ -414,11 +560,26 @@ function App() {
     return sortHand(me.hand, sortMode);
   }, [me?.hand, sortMode]);
 
+  const myTableGroups = useMemo(() => {
+    if (!room?.table) return [];
+    return room.table
+      .map((group, tableIdx) => ({ ...group, tableIdx }))
+      .filter((g) => g.ownerId === myId);
+  }, [room?.table, myId]);
+
+  const myTableCardsList = useMemo(() => myTableGroups.flatMap((g) => g.cards), [myTableGroups]);
+  const selectedTableCards = useMemo(
+    () => myTableCardsList.filter((c) => selectedTableIds.includes(c.id)),
+    [myTableCardsList, selectedTableIds]
+  );
+
   const topDiscard = room?.discard?.length > 0 ? room.discard[room.discard.length - 1] : null;
   const selectedHandCards = sortedHand.filter((c) => selectedHandIds.includes(c.id));
-  const combinedSelection = selectedDiscard && topDiscard
-    ? [...selectedHandCards, topDiscard]
-    : selectedHandCards;
+  const combinedSelection = [
+    ...selectedTableCards,
+    ...selectedHandCards,
+    ...(selectedDiscard && topDiscard ? [topDiscard] : [])
+  ];
 
   const meldCheck = isValidMeld(combinedSelection);
   const canSubmitMeld = Boolean(
@@ -427,9 +588,19 @@ function App() {
     (room?.gameMode === 'sandbox' ? combinedSelection.length >= 1 : meldCheck.valid)
   );
 
-  // Check if a single selected card can extend one of my melds on table
+  const conquianCheck = useMemo(() => {
+    if (!room || !isMyTurn || room.gameMode !== 'classic') {
+      return { valid: false, useTopDiscard: false, melds: null };
+    }
+    return canDeclareConquian(
+      myTableCardsList,
+      me?.hand || [],
+      !room.mustDiscard ? topDiscard : null
+    );
+  }, [room, isMyTurn, myTableCardsList, me?.hand, topDiscard]);
+
   const singleExtendCandidate = useMemo(() => {
-    if (!room || !isMyTurn || room.mustDiscard) return null;
+    if (!room || !isMyTurn || room.mustDiscard || selectedTableCards.length > 0) return null;
     if (selectedHandCards.length === 1 && !selectedDiscard) {
       return { card: selectedHandCards[0], fromZone: 'hand' };
     }
@@ -437,7 +608,7 @@ function App() {
       return { card: topDiscard, fromZone: 'discard' };
     }
     return null;
-  }, [room, isMyTurn, selectedHandCards, selectedDiscard, topDiscard]);
+  }, [room, isMyTurn, selectedHandCards, selectedDiscard, selectedTableCards.length, topDiscard]);
 
   const matchingExtendIdx = useMemo(() => {
     if (!singleExtendCandidate || !room?.table) return -1;
@@ -448,9 +619,7 @@ function App() {
     });
   }, [singleExtendCandidate, room, myId]);
 
-  const myTableCount = room?.table
-    ? room.table.filter((g) => g.ownerId === myId).reduce((sum, g) => sum + g.cards.length, 0)
-    : 0;
+  const myTableCount = myTableCardsList.length;
   const oppTableCount = room?.table && opponentId
     ? room.table.filter((g) => g.ownerId === opponentId).reduce((sum, g) => sum + g.cards.length, 0)
     : 0;
@@ -483,6 +652,21 @@ function App() {
     });
   };
 
+  const handleDeclareConquian = () => {
+    if (!room || !conquianCheck.valid) return;
+    socket.emit('declareConquian', { roomId: room.id }, (res) => {
+      if (res?.success) {
+        setSelectedHandIds([]);
+        setSelectedTableIds([]);
+        setSelectedDiscard(false);
+        playSfx('conquian');
+      } else if (res?.error) {
+        playSfx('error');
+        addToast(res.error, 'warning');
+      }
+    });
+  };
+
   const handleSubmitMeld = () => {
     if (!room || !canSubmitMeld) return;
     socket.emit(
@@ -490,11 +674,13 @@ function App() {
       {
         roomId: room.id,
         cardIds: selectedHandCards.map((c) => c.id),
+        tableCardIds: selectedTableCards.map((c) => c.id),
         includeTopDiscard: selectedDiscard
       },
       (res) => {
         if (res?.success) {
           setSelectedHandIds([]);
+          setSelectedTableIds([]);
           setSelectedDiscard(false);
           playSfx('meld');
         } else if (res?.error) {
@@ -518,6 +704,7 @@ function App() {
       (res) => {
         if (res?.success) {
           setSelectedHandIds([]);
+          setSelectedTableIds([]);
           setSelectedDiscard(false);
           playSfx('meld');
         } else if (res?.error) {
@@ -558,6 +745,7 @@ function App() {
     socket.emit('passTurn', { roomId: room.id }, (res) => {
       if (res?.success) {
         setSelectedHandIds([]);
+        setSelectedTableIds([]);
         setSelectedDiscard(false);
         playSfx('play');
       } else if (res?.error) {
@@ -565,6 +753,32 @@ function App() {
         addToast(res.error, 'warning');
       }
     });
+  };
+
+  const handleHint = () => {
+    if (!room || !isMyTurn || room.mustDiscard) return;
+    const suggestion = findSuggestedMove(
+      myTableCardsList,
+      me?.hand || [],
+      topDiscard,
+      myTableGroups
+    );
+    if (!suggestion) {
+      playSfx('select');
+      return addToast('No hay juego listo aún — roba del mazo o pasa turno.', 'info');
+    }
+    playSfx('select');
+    if (suggestion.handCardIds) {
+      setSelectedHandIds(suggestion.handCardIds);
+    }
+    setSelectedTableIds([]);
+    setSelectedDiscard(Boolean(suggestion.includeTopDiscard));
+    addToast(suggestion.label, 'success');
+  };
+
+  const handleSendReaction = (emoji) => {
+    if (!room) return;
+    socket.emit('sendReaction', { roomId: room.id, emoji });
   };
 
   const toggleHandCardSelection = (cardId) => {
@@ -584,12 +798,29 @@ function App() {
     );
   };
 
+  const toggleTableCardSelection = (cardId) => {
+    if (!room || room.phase !== 'playing' || !isMyTurn) return;
+    playSfx('select');
+    setSelectedTableIds((prev) =>
+      prev.includes(cardId) ? prev.filter((id) => id !== cardId) : [...prev, cardId]
+    );
+  };
+
   const diffMeta = getDifficultyMeta(room?.difficulty || difficulty);
 
   return (
     <>
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       <RulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} />
+      <ShopModal
+        open={shopOpen}
+        onClose={() => setShopOpen(false)}
+        coins={coins}
+        unlockedItems={unlockedItems}
+        equippedBack={equippedBack}
+        equippedTable={equippedTable}
+        onPurchaseOrEquip={handleShopAction}
+      />
       <ConfirmModal
         open={confirmState.open}
         title={confirmState.title}
@@ -621,9 +852,11 @@ function App() {
           onCreateRoom={createRoom}
           onJoinRoom={joinRoom}
           onOpenRules={() => setRulesOpen(true)}
+          onOpenShop={() => setShopOpen(true)}
+          equippedTable={equippedTable}
         />
       ) : (
-        <div className="app-container" data-theme={theme}>
+        <div className="app-container" data-theme={theme} data-table={equippedTable}>
           <div className="game-table">
             {/* TOP BAR */}
             <header className="top-bar glass" style={{ borderRadius: 0 }}>
@@ -677,6 +910,9 @@ function App() {
                   </motion.span>
                 )}
 
+                <button className="icon-btn" onClick={() => setShopOpen(true)} title="Taller de Reversos y Tapetes">
+                  <Palette size={17} color="#fbbf24" />
+                </button>
                 <button className="icon-btn" onClick={() => setRulesOpen(true)} title="Reglas del Conquián">
                   <BookOpen size={17} />
                 </button>
@@ -707,6 +943,39 @@ function App() {
                 </button>
               </div>
             </header>
+
+            {/* REACTIONS & MELD STAMP FLOATING LAYER */}
+            <div className="floating-table-fx" aria-live="polite">
+              <AnimatePresence>
+                {reactions.map((r) => (
+                  <motion.div
+                    key={r.id}
+                    initial={{ opacity: 0, y: 20, scale: 0.7 }}
+                    animate={{ opacity: 1, y: -12, scale: 1 }}
+                    exit={{ opacity: 0, y: -42, scale: 0.8 }}
+                    className="reaction-bubble"
+                  >
+                    <span className="reaction-emoji">{r.emoji}</span>
+                    <span className="reaction-sender">{r.senderName}</span>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+
+              <AnimatePresence>
+                {meldStamp && (
+                  <motion.div
+                    key={meldStamp.id}
+                    initial={{ opacity: 0, scale: 1.5, rotate: -6 }}
+                    animate={{ opacity: 1, scale: 1, rotate: -2 }}
+                    exit={{ opacity: 0, scale: 0.85 }}
+                    transition={{ type: 'spring', stiffness: 360, damping: 20 }}
+                    className="meld-stamp-banner"
+                  >
+                    {meldStamp.text}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
 
             {/* ACTION BANNER */}
             <div className="action-banner-slot">
@@ -747,11 +1016,16 @@ function App() {
                 <div className="opponent-badge">
                   {room.isBotMatch ? <Bot size={18} color="#fbbf24" /> : <span className="opp-dot" />}
                   <strong>{opponent ? opponent.name : 'Esperando oponente...'}</strong>
+                  {opponent?.disconnected && (
+                    <span className="danger-chip">Reconectando...</span>
+                  )}
                   {opponent && (
                     <span className="count-chip">{opponent.hand?.length || 0} cartas</span>
                   )}
                   {opponent && (
-                    <span className="count-chip score-chip">{oppTableCount}/9 en mesa</span>
+                    <span className={`count-chip score-chip ${oppTableCount >= 7 ? 'near-win-chip' : ''}`}>
+                      {oppTableCount}/9 en mesa {oppTableCount >= 7 ? '🔥' : ''}
+                    </span>
                   )}
                 </div>
 
@@ -773,6 +1047,7 @@ function App() {
                         key={card.id || i}
                         card={card}
                         faceDown={!room.winner}
+                        cardBack={equippedBack}
                         compact={true}
                         dealIndex={i}
                         style={{ marginLeft: i === 0 ? 0 : '-36px' }}
@@ -837,6 +1112,7 @@ function App() {
                             key={card.id}
                             card={card}
                             faceDown={true}
+                            cardBack={equippedBack}
                             highlighted={isTop && isMyTurn && !room.hasDrawn && !room.mustDiscard}
                             style={{
                               position: 'absolute',
@@ -879,6 +1155,7 @@ function App() {
                               card={card}
                               selected={isTop && selectedDiscard}
                               highlighted={isTop && isMyTurn && !room.mustDiscard}
+                              rotation={isTop && selectedDiscard ? 0 : getCardRotation(card.id)}
                               style={{
                                 position: 'absolute',
                                 top: 0,
@@ -920,13 +1197,16 @@ function App() {
                 <div className="melds-header">
                   <span>
                     <Layers size={15} /> Tus Juegos en Mesa
+                    {isMyTurn && myTableGroups.length > 0 && (
+                      <span className="remeld-hint">• Toca cartas en mesa para reacomodar</span>
+                    )}
                   </span>
-                  <span className="count-chip score-chip">
-                    {myTableCount} / 9 cartas para ganar
+                  <span className={`count-chip score-chip ${myTableCount >= 7 ? 'near-win-chip' : ''}`}>
+                    {myTableCount} / 9 cartas {myTableCount >= 7 ? '🔥 ¡A nada!' : 'para ganar'}
                   </span>
                 </div>
 
-                {room.table.filter((g) => g.ownerId === myId).length === 0 ? (
+                {myTableGroups.length === 0 ? (
                   <div className="empty-melds-hint">
                     {room.phase === 'lobby'
                       ? 'Pulsa "Repartir" en la barra superior para iniciar la partida.'
@@ -934,8 +1214,8 @@ function App() {
                   </div>
                 ) : (
                   <div className="melds-list">
-                    {room.table.map((group, idx) => {
-                      if (group.ownerId !== myId) return null;
+                    {myTableGroups.map((group) => {
+                      const idx = group.tableIdx;
                       const canExtendThis = singleExtendCandidate && (
                         room.gameMode === 'sandbox' ||
                         canExtendMeld(group.cards, singleExtendCandidate.card).valid
@@ -970,6 +1250,8 @@ function App() {
                                   key={card.id}
                                   card={card}
                                   compact={true}
+                                  selected={selectedTableIds.includes(card.id)}
+                                  onClick={() => toggleTableCardSelection(card.id)}
                                   onDragStart={(e) => handleDragStart(e, card, `table-${idx}`)}
                                 />
                               ))}
@@ -986,6 +1268,16 @@ function App() {
             {/* ACTION BAR */}
             {room.phase === 'playing' && !room.winner && (
               <div className="action-bar glass">
+                {conquianCheck.valid && (
+                  <button
+                    className="btn btn-gold pulse-btn"
+                    onClick={handleDeclareConquian}
+                  >
+                    <Trophy size={16} />
+                    ¡CONQUIÁN! (Ganar)
+                  </button>
+                )}
+
                 <button
                   className="btn btn-emerald"
                   onClick={handleSubmitMeld}
@@ -994,7 +1286,9 @@ function App() {
                 >
                   <Layers size={16} />
                   {meldCheck.valid
-                    ? `Bajar ${meldCheck.type === 'tercia' ? 'Tercia' : 'Corrida'}`
+                    ? (selectedTableCards.length > 0
+                      ? `Reacomodar ${meldCheck.type === 'tercia' ? 'Tercia' : 'Corrida'}`
+                      : `Bajar ${meldCheck.type === 'tercia' ? 'Tercia' : 'Corrida'}`)
                     : 'Bajar Juego'}
                 </button>
 
@@ -1033,11 +1327,24 @@ function App() {
                   <SkipForward size={16} /> Pasar Turno
                 </button>
 
-                {(selectedHandIds.length > 0 || selectedDiscard) && (
+                {room.gameMode === 'classic' && (
+                  <button
+                    className="btn btn-ghost"
+                    onClick={handleHint}
+                    disabled={!isMyTurn || room.mustDiscard}
+                    style={{ opacity: isMyTurn && !room.mustDiscard ? 1 : 0.45 }}
+                    title="Buscar jugada disponible"
+                  >
+                    <Lightbulb size={15} color="#fbbf24" /> Pista
+                  </button>
+                )}
+
+                {(selectedHandIds.length > 0 || selectedTableIds.length > 0 || selectedDiscard) && (
                   <button
                     className="btn btn-ghost"
                     onClick={() => {
                       setSelectedHandIds([]);
+                      setSelectedTableIds([]);
                       setSelectedDiscard(false);
                     }}
                   >
@@ -1058,14 +1365,27 @@ function App() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   <h3 style={{ margin: 0, fontSize: '1.05rem' }}>Tu Mano ({me?.name})</h3>
                   <span className="count-chip">{me?.hand?.length || 0} cartas</span>
-                  {selectedHandIds.length > 0 && (
+                  {(selectedHandIds.length > 0 || selectedTableIds.length > 0) && (
                     <span className="count-chip selected-chip">
-                      {selectedHandIds.length} seleccionada{selectedHandIds.length > 1 ? 's' : ''}
+                      {selectedHandIds.length + selectedTableIds.length} seleccionada{(selectedHandIds.length + selectedTableIds.length) > 1 ? 's' : ''}
                     </span>
                   )}
                 </div>
 
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <div className="reaction-bar" aria-label="Reacciones rápidas">
+                    {REACTION_EMOJIS.map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        className="reaction-btn"
+                        onClick={() => handleSendReaction(emoji)}
+                        title={`Enviar ${emoji}`}
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
                   <button
                     className="sort-btn"
                     onClick={() => setSortMode((m) => (m === 'suit' ? 'value' : 'suit'))}

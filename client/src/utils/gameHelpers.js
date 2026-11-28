@@ -2,10 +2,10 @@ export const SUITS = ['oros', 'copas', 'espadas', 'bastos'];
 export const VALUES = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12];
 
 export const SUIT_META = {
-  oros: { label: 'Oros', color: '#d97706', accent: '#fef3c7' },
-  copas: { label: 'Copas', color: '#dc2626', accent: '#fee2e2' },
-  espadas: { label: 'Espadas', color: '#1e3a8a', accent: '#dbeafe' },
-  bastos: { label: 'Bastos', color: '#15803d', accent: '#dcfce7' }
+  oros: { label: 'Oros', color: '#b45309', accent: '#fef3c7', pintaCuts: 0 },
+  copas: { label: 'Copas', color: '#b91c1c', accent: '#fee2e2', pintaCuts: 1 },
+  espadas: { label: 'Espadas', color: '#1e3a8a', accent: '#dbeafe', pintaCuts: 2 },
+  bastos: { label: 'Bastos', color: '#166534', accent: '#dcfce7', pintaCuts: 3 }
 };
 
 export const DIFFICULTIES = [
@@ -13,6 +13,7 @@ export const DIFFICULTIES = [
     id: 'easy',
     label: 'Principiante',
     botName: 'Bot Novato',
+    avatar: '🌱',
     stake: 25,
     reward: 50,
     xpWin: 35,
@@ -25,6 +26,7 @@ export const DIFFICULTIES = [
     id: 'medium',
     label: 'Intermedio',
     botName: 'Bot Táctico',
+    avatar: '⚔️',
     stake: 50,
     reward: 110,
     xpWin: 70,
@@ -37,6 +39,7 @@ export const DIFFICULTIES = [
     id: 'hard',
     label: 'Maestro',
     botName: 'Maestro Conquián',
+    avatar: '👑',
     stake: 100,
     reward: 240,
     xpWin: 130,
@@ -51,7 +54,7 @@ export const GAME_MODES = [
   {
     id: 'classic',
     label: 'Clásico',
-    description: 'Reglas oficiales: solo bajas Tercias o Corridas válidas y respetas turnos.'
+    description: 'Reglas oficiales: Tercias, Corridas, reacomodo y victoria al juntar 9 cartas.'
   },
   {
     id: 'sandbox',
@@ -59,6 +62,75 @@ export const GAME_MODES = [
     description: 'Mesa libre: mueve y agrupa cartas a tu manera sin validación estricta.'
   }
 ];
+
+export const CARD_BACKS = [
+  {
+    id: 'classic',
+    name: 'Azul Real Clásico',
+    price: 0,
+    badge: 'Gratis',
+    description: 'Reverso tradicional azul profundo con rombo dorado.'
+  },
+  {
+    id: 'talavera',
+    name: 'Talavera Poblana',
+    price: 150,
+    badge: 'Arte',
+    image: './art/back-talavera.png',
+    description: 'Porcelana cobalto, blanco marfil y filigrana dorada artesanal.'
+  },
+  {
+    id: 'cantina',
+    name: 'Cantina Carmesí',
+    price: 250,
+    badge: 'Elegante',
+    description: 'Terciopelo rojo oscuro con marco de filigrana dorada.'
+  },
+  {
+    id: 'azteca',
+    name: 'Oro Imperial',
+    price: 400,
+    badge: 'Élite',
+    description: 'Obsidiana nocturna con geometría solar dorada.'
+  }
+];
+
+export const TABLE_THEMES = [
+  {
+    id: 'emerald',
+    name: 'Fieltro Esmeralda',
+    price: 0,
+    badge: 'Gratis',
+    preview: 'linear-gradient(135deg, #065f46, #022c22)',
+    description: 'Tapete clásico de casino con iluminación cenital cálida.'
+  },
+  {
+    id: 'royal',
+    name: 'Azul Club Nocturno',
+    price: 200,
+    badge: 'VIP',
+    preview: 'linear-gradient(135deg, #1e3a8a, #0f172a)',
+    description: 'Paño azul medianoche con reflejos zafiro y oro.'
+  },
+  {
+    id: 'cantina',
+    name: 'Salón Burdeos',
+    price: 300,
+    badge: 'Clásico',
+    preview: 'linear-gradient(135deg, #7f1d1d, #2a0a0a)',
+    description: 'Terciopelo vino tinto con ambiente de cantina tradicional.'
+  },
+  {
+    id: 'talavera',
+    name: 'Turquesa Talavera',
+    price: 450,
+    badge: 'Especial',
+    preview: 'linear-gradient(135deg, #0e7490, #083344)',
+    description: 'Azul cerámico vibrante con detalles dorados.'
+  }
+];
+
+export const REACTION_EMOJIS = ['🔥', '😮', '👏', '😂', '😅', '👑'];
 
 export const getDifficultyMeta = (id) => {
   return DIFFICULTIES.find(d => d.id === id) || DIFFICULTIES[1];
@@ -136,6 +208,186 @@ export const canExtendMeld = (meldCards, card) => {
     return { valid: false, type: null, sortedCards: null };
   }
   return isValidMeld([...meldCards, card]);
+};
+
+export const findAllValidMelds = (cards, requiredCard = null) => {
+  const pool = requiredCard
+    ? [...cards.filter(c => c.id !== requiredCard.id), requiredCard]
+    : [...cards];
+
+  const results = [];
+  const seenKeys = new Set();
+
+  const addResult = (type, sortedCards) => {
+    if (requiredCard && !sortedCards.some(c => c.id === requiredCard.id)) return;
+    const key = `${type}:${sortedCards.map(c => c.id).join(',')}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    results.push({ type, cards: sortedCards });
+  };
+
+  const byValue = {};
+  for (const c of pool) {
+    if (!byValue[c.value]) byValue[c.value] = [];
+    byValue[c.value].push(c);
+  }
+  for (const val of Object.keys(byValue)) {
+    const group = byValue[val];
+    if (group.length === 4) {
+      const res4 = isValidMeld(group);
+      if (res4.valid) addResult(res4.type, res4.sortedCards);
+    }
+    if (group.length >= 3) {
+      for (let i = 0; i < group.length; i++) {
+        for (let j = i + 1; j < group.length; j++) {
+          for (let k = j + 1; k < group.length; k++) {
+            const res3 = isValidMeld([group[i], group[j], group[k]]);
+            if (res3.valid) addResult(res3.type, res3.sortedCards);
+          }
+        }
+      }
+    }
+  }
+
+  for (const suit of SUITS) {
+    const suitCards = pool
+      .filter(c => c.suit === suit)
+      .sort((a, b) => getSequenceIndex(a.value) - getSequenceIndex(b.value));
+    if (suitCards.length < 3) continue;
+
+    for (let start = 0; start < suitCards.length; start++) {
+      const run = [suitCards[start]];
+      for (let end = start + 1; end < suitCards.length; end++) {
+        const prevIdx = getSequenceIndex(run[run.length - 1].value);
+        const curIdx = getSequenceIndex(suitCards[end].value);
+        if (curIdx === prevIdx + 1) {
+          run.push(suitCards[end]);
+          if (run.length >= 3) {
+            const res = isValidMeld(run);
+            if (res.valid) addResult(res.type, res.sortedCards);
+          }
+        } else {
+          break;
+        }
+      }
+    }
+  }
+
+  results.sort((a, b) => {
+    if (b.cards.length !== a.cards.length) return b.cards.length - a.cards.length;
+    if (a.type === b.type) return 0;
+    return a.type === 'corrida' ? -1 : 1;
+  });
+
+  return results;
+};
+
+export const findExactMeldPartition = (cards) => {
+  if (!Array.isArray(cards) || cards.length < 3) return null;
+  const uniqueIds = new Set(cards.map(c => c?.id));
+  if (uniqueIds.size !== cards.length) return null;
+
+  const solve = (remaining) => {
+    if (remaining.length === 0) return [];
+    if (remaining.length < 3) return null;
+
+    const first = remaining[0];
+    const candidates = findAllValidMelds(remaining, first);
+    for (const meld of candidates) {
+      const used = new Set(meld.cards.map(c => c.id));
+      const nextRemaining = remaining.filter(c => !used.has(c.id));
+      const rest = solve(nextRemaining);
+      if (rest !== null) return [meld, ...rest];
+    }
+    return null;
+  };
+
+  return solve(cards);
+};
+
+export const canDeclareConquian = (ownTableCards, handCards, topDiscard = null) => {
+  const baseTable = Array.isArray(ownTableCards) ? ownTableCards : [];
+  const baseHand = Array.isArray(handCards) ? handCards : [];
+
+  if (baseTable.length + baseHand.length >= 9) {
+    const noDiscard = findExactMeldPartition([...baseTable, ...baseHand]);
+    if (noDiscard) {
+      return { valid: true, useTopDiscard: false, melds: noDiscard };
+    }
+  }
+
+  if (topDiscard && baseTable.length + baseHand.length + 1 >= 9) {
+    const withDiscard = findExactMeldPartition([...baseTable, ...baseHand, topDiscard]);
+    if (withDiscard) {
+      return { valid: true, useTopDiscard: true, melds: withDiscard };
+    }
+  }
+
+  return { valid: false, useTopDiscard: false, melds: null };
+};
+
+export const findSuggestedMove = (ownTableCards, handCards, topDiscard, ownTableGroups = []) => {
+  const conq = canDeclareConquian(ownTableCards, handCards, topDiscard);
+  if (conq.valid) {
+    return {
+      type: 'conquian',
+      label: conq.useTopDiscard
+        ? '¡Pista: toma el Pozo y pulsa "¡CONQUIÁN!" para ganar!'
+        : '¡Pista: ya tienes 9 cartas válidas — pulsa "¡CONQUIÁN!"!'
+    };
+  }
+
+  if (topDiscard) {
+    const meldsWithDiscard = findAllValidMelds(handCards, topDiscard);
+    if (meldsWithDiscard.length > 0) {
+      const best = meldsWithDiscard[0];
+      return {
+        type: 'meld',
+        includeTopDiscard: true,
+        handCardIds: best.cards.filter(c => c.id !== topDiscard.id).map(c => c.id),
+        label: `Pista: puedes bajar ${best.type === 'tercia' ? 'Tercia' : 'Corrida'} usando el Pozo`
+      };
+    }
+
+    for (const group of ownTableGroups) {
+      if (canExtendMeld(group.cards, topDiscard).valid) {
+        return {
+          type: 'extend',
+          includeTopDiscard: true,
+          handCardIds: [],
+          tableIdx: group.tableIdx,
+          label: 'Pista: la carta del Pozo extiende uno de tus juegos'
+        };
+      }
+    }
+  }
+
+  const handMelds = findAllValidMelds(handCards, null);
+  if (handMelds.length > 0) {
+    const best = handMelds[0];
+    return {
+      type: 'meld',
+      includeTopDiscard: false,
+      handCardIds: best.cards.map(c => c.id),
+      label: `Pista: tienes ${best.type === 'tercia' ? 'una Tercia' : 'una Corrida'} en tu mano`
+    };
+  }
+
+  for (const card of handCards) {
+    for (const group of ownTableGroups) {
+      if (canExtendMeld(group.cards, card).valid) {
+        return {
+          type: 'extend',
+          includeTopDiscard: false,
+          handCardIds: [card.id],
+          tableIdx: group.tableIdx,
+          label: `Pista: ${card.value} de ${SUIT_META[card.suit]?.label || card.suit} extiende tu juego`
+        };
+      }
+    }
+  }
+
+  return null;
 };
 
 export const sortHand = (hand, mode = 'suit') => {

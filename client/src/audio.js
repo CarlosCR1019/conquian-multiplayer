@@ -47,6 +47,36 @@ const playTone = (ctx, { type = 'sine', freqStart, freqEnd, startOffset = 0, dur
   osc.stop(now + duration + 0.01);
 };
 
+const playCardNoise = (ctx, { startOffset = 0, duration = 0.08, filterType = 'bandpass', filterFreq = 1700, q = 1.2, volume = 0.22 }) => {
+  const sampleCount = Math.max(128, Math.floor(ctx.sampleRate * duration));
+  const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < sampleCount; i++) {
+    data[i] = Math.random() * 2 - 1;
+  }
+
+  const now = ctx.currentTime + startOffset;
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = filterType;
+  filter.frequency.setValueAtTime(filterFreq, now);
+  filter.Q.setValueAtTime(q, now);
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(volume, now + Math.min(0.012, duration * 0.25));
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+
+  src.start(now);
+  src.stop(now + duration + 0.01);
+};
+
 export const playSfx = (type) => {
   if (mutedState) return;
   try {
@@ -55,58 +85,110 @@ export const playSfx = (type) => {
 
     switch (type) {
       case 'deal': {
-        [0, 0.08, 0.16, 0.24].forEach((offset, i) => {
+        [0, 0.075, 0.15, 0.225].forEach((offset, i) => {
+          playCardNoise(ctx, {
+            startOffset: offset,
+            duration: 0.06,
+            filterFreq: 1850 + i * 180,
+            q: 1.4,
+            volume: 0.22
+          });
           playTone(ctx, {
             type: 'triangle',
-            freqStart: 420 + i * 35,
-            freqEnd: 130,
+            freqStart: 280 + i * 25,
+            freqEnd: 110,
             startOffset: offset,
-            duration: 0.085,
-            volume: 0.24
+            duration: 0.055,
+            volume: 0.11
           });
         });
         break;
       }
       case 'draw':
       case 'flip': {
+        playCardNoise(ctx, {
+          duration: 0.095,
+          filterType: 'bandpass',
+          filterFreq: 2100,
+          q: 1.0,
+          volume: 0.24
+        });
         playTone(ctx, {
           type: 'sine',
-          freqStart: 280,
-          freqEnd: 560,
-          duration: 0.12,
-          volume: 0.22
+          freqStart: 310,
+          freqEnd: 520,
+          duration: 0.09,
+          volume: 0.11
         });
         break;
       }
       case 'play': {
+        playCardNoise(ctx, {
+          duration: 0.06,
+          filterType: 'lowpass',
+          filterFreq: 1200,
+          q: 0.9,
+          volume: 0.28
+        });
         playTone(ctx, {
           type: 'triangle',
-          freqStart: 240,
-          freqEnd: 110,
-          duration: 0.07,
-          volume: 0.28
+          freqStart: 190,
+          freqEnd: 85,
+          duration: 0.06,
+          volume: 0.18
         });
         break;
       }
       case 'select': {
+        playCardNoise(ctx, {
+          duration: 0.028,
+          filterType: 'highpass',
+          filterFreq: 2400,
+          q: 1.0,
+          volume: 0.1
+        });
         playTone(ctx, {
           type: 'sine',
-          freqStart: 620,
-          freqEnd: 780,
-          duration: 0.045,
-          volume: 0.14
+          freqStart: 640,
+          freqEnd: 820,
+          duration: 0.04,
+          volume: 0.1
         });
         break;
       }
       case 'meld': {
+        playCardNoise(ctx, {
+          duration: 0.07,
+          filterType: 'lowpass',
+          filterFreq: 1300,
+          volume: 0.22
+        });
         [523.25, 659.25, 783.99].forEach((freq, i) => {
           playTone(ctx, {
             type: 'triangle',
             freqStart: freq,
             freqEnd: freq * 1.02,
-            startOffset: i * 0.07,
+            startOffset: i * 0.065,
             duration: 0.22,
-            volume: 0.2
+            volume: 0.19
+          });
+        });
+        break;
+      }
+      case 'conquian': {
+        playCardNoise(ctx, {
+          duration: 0.09,
+          filterType: 'lowpass',
+          filterFreq: 1400,
+          volume: 0.28
+        });
+        [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, i) => {
+          playTone(ctx, {
+            type: 'triangle',
+            freqStart: freq,
+            startOffset: i * 0.08,
+            duration: i === 4 ? 0.55 : 0.2,
+            volume: 0.24
           });
         });
         break;
@@ -117,7 +199,7 @@ export const playSfx = (type) => {
           freqStart: 195,
           freqEnd: 130,
           duration: 0.16,
-          volume: 0.22
+          volume: 0.2
         });
         break;
       }
@@ -127,14 +209,14 @@ export const playSfx = (type) => {
           freqStart: 987.77,
           startOffset: 0,
           duration: 0.09,
-          volume: 0.18
+          volume: 0.17
         });
         playTone(ctx, {
           type: 'sine',
           freqStart: 1318.51,
           startOffset: 0.08,
           duration: 0.22,
-          volume: 0.2
+          volume: 0.19
         });
         break;
       }
@@ -144,14 +226,14 @@ export const playSfx = (type) => {
           freqStart: 392,
           startOffset: 0,
           duration: 0.08,
-          volume: 0.14
+          volume: 0.13
         });
         playTone(ctx, {
           type: 'sine',
           freqStart: 493.88,
           startOffset: 0.08,
           duration: 0.14,
-          volume: 0.14
+          volume: 0.13
         });
         break;
       }
@@ -163,7 +245,7 @@ export const playSfx = (type) => {
             freqStart: freq,
             startOffset: i * 0.11,
             duration: i === fanfare.length - 1 ? 0.55 : 0.18,
-            volume: 0.25
+            volume: 0.24
           });
         });
         break;
@@ -175,7 +257,7 @@ export const playSfx = (type) => {
             freqStart: freq,
             startOffset: i * 0.14,
             duration: 0.24,
-            volume: 0.18
+            volume: 0.17
           });
         });
         break;

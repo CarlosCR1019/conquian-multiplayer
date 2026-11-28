@@ -7,6 +7,7 @@ import {
   Flame,
   LogIn,
   Moon,
+  Palette,
   Plus,
   Shield,
   Sparkles,
@@ -37,7 +38,9 @@ export const Lobby = ({
   onCreateBotMatch,
   onCreateRoom,
   onJoinRoom,
-  onOpenRules
+  onOpenRules,
+  onOpenShop,
+  equippedTable = 'emerald'
 }) => {
   const [tempName, setTempName] = useState(playerName || '');
   const [editingName, setEditingName] = useState(false);
@@ -55,7 +58,7 @@ export const Lobby = ({
 
   if (!playerName) {
     return (
-      <div className="app-container" data-theme={theme}>
+      <div className="app-container" data-theme={theme} data-table={equippedTable}>
         <div className="lobby">
           <motion.div
             initial={{ opacity: 0.85, y: 10, scale: 0.98 }}
@@ -100,12 +103,12 @@ export const Lobby = ({
   }
 
   return (
-    <div className="app-container" data-theme={theme}>
+    <div className="app-container" data-theme={theme} data-table={equippedTable}>
       <div className="lobby lobby-scrollable">
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35 }}
+          transition={{ duration: 0.3 }}
           className="lobby-dashboard glass"
         >
           {/* Header */}
@@ -120,7 +123,11 @@ export const Lobby = ({
               </p>
             </div>
 
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <button className="icon-btn" onClick={onOpenShop} title="Tienda de Reversos y Tapetes">
+                <Palette size={18} color="#fbbf24" />
+                <span className="hide-xs">Tienda</span>
+              </button>
               <button className="icon-btn" onClick={onOpenRules} title="Cómo Jugar">
                 <BookOpen size={18} />
                 <span className="hide-xs">Reglas</span>
@@ -259,7 +266,7 @@ export const Lobby = ({
                     style={{ '--diff-color': diff.color }}
                   >
                     <div className="diff-card-header">
-                      <span className="diff-title">{diff.label}</span>
+                      <span className="diff-title">{diff.avatar} {diff.label}</span>
                       <span className="diff-stars" style={{ color: diff.color }}>
                         {Array.from({ length: diff.stars }).map((_, idx) => (
                           <Star key={idx} size={13} fill={diff.color} />

@@ -215,6 +215,62 @@ const findAllValidMelds = (cards, requiredCard = null) => {
   return results;
 };
 
+const findExactMeldPartition = (cards) => {
+  if (!Array.isArray(cards) || cards.length < 3) return null;
+  if (!hasUniqueCardIds(cards)) return null;
+
+  const solve = (remaining) => {
+    if (remaining.length === 0) return [];
+    if (remaining.length < 3) return null;
+
+    const first = remaining[0];
+    const candidates = findAllValidMelds(remaining, first);
+    for (const meld of candidates) {
+      const usedIds = new Set(meld.cards.map(c => c.id));
+      const nextRemaining = remaining.filter(c => !usedIds.has(c.id));
+      const rest = solve(nextRemaining);
+      if (rest !== null) {
+        return [meld, ...rest];
+      }
+    }
+    return null;
+  };
+
+  return solve(cards);
+};
+
+const canDeclareConquian = (ownTableCards, handCards, topDiscard = null) => {
+  const baseTable = Array.isArray(ownTableCards) ? ownTableCards : [];
+  const baseHand = Array.isArray(handCards) ? handCards : [];
+
+  if (baseTable.length + baseHand.length >= 9) {
+    const meldsNoDiscard = findExactMeldPartition([...baseTable, ...baseHand]);
+    if (meldsNoDiscard) {
+      return { valid: true, useTopDiscard: false, melds: meldsNoDiscard };
+    }
+  }
+
+  if (topDiscard && baseTable.length + baseHand.length + 1 >= 9) {
+    const meldsWithDiscard = findExactMeldPartition([...baseTable, ...baseHand, topDiscard]);
+    if (meldsWithDiscard) {
+      return { valid: true, useTopDiscard: true, melds: meldsWithDiscard };
+    }
+  }
+
+  return { valid: false, useTopDiscard: false, melds: null };
+};
+
+const validateTableRemeld = (ownTableCards, handCardsToUse = [], topDiscard = null) => {
+  const combined = [
+    ...(Array.isArray(ownTableCards) ? ownTableCards : []),
+    ...(Array.isArray(handCardsToUse) ? handCardsToUse : []),
+    ...(topDiscard ? [topDiscard] : [])
+  ];
+  const melds = findExactMeldPartition(combined);
+  if (!melds) return { valid: false, melds: null };
+  return { valid: true, melds };
+};
+
 const evaluateCardSynergy = (card, hand, deadCards = new Set()) => {
   const others = hand.filter(c => c.id !== card.id);
   let score = 0;
@@ -383,13 +439,33 @@ const planAITurn = (room, botId) => {
 
   const difficulty = room.difficulty || 'medium';
   const botHand = [...bot.hand];
-  const botTableCards = (room.table || [])
+  const botTableCardsList = (room.table || [])
     .filter(g => g.ownerId === botId)
-    .reduce((sum, g) => sum + g.cards.length, 0);
+    .flatMap(g => g.cards);
+  const botTableCards = botTableCardsList.length;
 
   const topDiscard = room.discard && room.discard.length > 0
     ? room.discard[room.discard.length - 1]
     : null;
+
+  // 0. Check immediate Conquián win (including rearranging existing melds) on medium/hard
+  if (difficulty !== 'easy') {
+    const conqNow = canDeclareConquian(botTableCardsList, botHand, topDiscard);
+    if (conqNow.valid) {
+      return {
+        usedDiscard: conqNow.useTopDiscard,
+        drawnCard: null,
+        meldAction: {
+          type: 'conquian',
+          meldType: 'conquian',
+          melds: conqNow.melds,
+          cards: conqNow.melds.flatMap(m => m.cards),
+          sourceCard: conqNow.useTopDiscard ? topDiscard : null
+        },
+        discardCard: null
+      };
+    }
+  }
 
   // 1. Evaluate taking top card from discard pile
   if (topDiscard) {
@@ -445,6 +521,25 @@ const planAITurn = (room, botId) => {
   // 2. Otherwise draw from deck
   if (room.deck && room.deck.length > 0) {
     const drawnCard = room.deck[0];
+
+    if (difficulty !== 'easy') {
+      const conqWithDeck = canDeclareConquian(botTableCardsList, botHand, drawnCard);
+      if (conqWithDeck.valid) {
+        return {
+          usedDiscard: false,
+          drawnCard,
+          meldAction: {
+            type: 'conquian',
+            meldType: 'conquian',
+            melds: conqWithDeck.melds,
+            cards: conqWithDeck.melds.flatMap(m => m.cards),
+            sourceCard: conqWithDeck.useTopDiscard ? drawnCard : null
+          },
+          discardCard: null
+        };
+      }
+    }
+
     const meldsWithDeck = findAllValidMelds(botHand, drawnCard);
 
     if (meldsWithDeck.length > 0) {
@@ -546,6 +641,9 @@ module.exports = {
   isValidMeld,
   canExtendMeld,
   findAllValidMelds,
+  findExactMeldPartition,
+  canDeclareConquian,
+  validateTableRemeld,
   evaluateCardSynergy,
   getDangerousCardsForOpponent,
   chooseExchangeCard,

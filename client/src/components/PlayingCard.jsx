@@ -2,6 +2,12 @@ import { useId } from 'react';
 import { motion } from 'framer-motion';
 import { SUIT_META, getCardShortLabel } from '../utils/gameHelpers';
 
+const COURT_ART = {
+  10: './art/sota.png',
+  11: './art/caballo.png',
+  12: './art/rey.png'
+};
+
 export const SuitIcon = ({ suit, size = 44 }) => {
   const uid = useId().replace(/:/g, '');
   const goldId = `goldGrad-${uid}`;
@@ -17,19 +23,19 @@ export const SuitIcon = ({ suit, size = 44 }) => {
         viewBox="0 0 100 100"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        style={{ filter: 'drop-shadow(0px 3px 4px rgba(0,0,0,0.22))' }}
+        style={{ filter: 'drop-shadow(0px 2px 3px rgba(0,0,0,0.22))' }}
       >
         <defs>
           <linearGradient id={goldId} x1="5" y1="5" x2="95" y2="95" gradientUnits="userSpaceOnUse">
             <stop stopColor="#FEF08A" />
             <stop offset="0.5" stopColor="#F59E0B" />
-            <stop offset="1" stopColor="#B45309" />
+            <stop offset="1" stopColor="#92400E" />
           </linearGradient>
         </defs>
-        <circle cx="50" cy="50" r="44" fill={`url(#${goldId})`} stroke="#92400E" strokeWidth="3" />
-        <circle cx="50" cy="50" r="34" stroke="#FEF9C3" strokeWidth="2.2" strokeDasharray="5 4" />
+        <circle cx="50" cy="50" r="44" fill={`url(#${goldId})`} stroke="#78350F" strokeWidth="3" />
+        <circle cx="50" cy="50" r="34" stroke="#FEF9C3" strokeWidth="2.4" strokeDasharray="5 4" />
         <path d="M50 18 L56 44 L82 50 L56 56 L50 82 L44 56 L18 50 L44 44 Z" fill="#FEF9C3" />
-        <circle cx="50" cy="50" r="14" fill="#F59E0B" stroke="#92400E" strokeWidth="2" />
+        <circle cx="50" cy="50" r="14" fill="#F59E0B" stroke="#78350F" strokeWidth="2" />
       </svg>
     );
   }
@@ -42,7 +48,7 @@ export const SuitIcon = ({ suit, size = 44 }) => {
         viewBox="0 0 100 100"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        style={{ filter: 'drop-shadow(0px 3px 4px rgba(0,0,0,0.22))' }}
+        style={{ filter: 'drop-shadow(0px 2px 3px rgba(0,0,0,0.22))' }}
       >
         <defs>
           <linearGradient id={cupId} x1="20" y1="18" x2="80" y2="66" gradientUnits="userSpaceOnUse">
@@ -57,7 +63,7 @@ export const SuitIcon = ({ suit, size = 44 }) => {
         </defs>
         <path d="M18 18 C 18 52, 38 62, 50 66 C 62 62, 82 52, 82 18 Z" fill={`url(#${cupId})`} stroke="#7F1D1D" strokeWidth="2.5" />
         <path d="M50 66 L50 85" stroke="#B45309" strokeWidth="7" strokeLinecap="round" />
-        <path d="M32 85 L68 85 L74 95 L26 95 Z" fill={`url(#${goldId})`} stroke="#92400E" strokeWidth="2" />
+        <path d="M32 85 L68 85 L74 95 L26 95 Z" fill={`url(#${goldId})`} stroke="#78350F" strokeWidth="2" />
         <path d="M28 26 Q 50 36 72 26" stroke="#FECACA" strokeWidth="2.5" fill="none" strokeLinecap="round" />
       </svg>
     );
@@ -71,23 +77,23 @@ export const SuitIcon = ({ suit, size = 44 }) => {
         viewBox="0 0 100 100"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        style={{ filter: 'drop-shadow(0px 3px 4px rgba(0,0,0,0.22))', transform: 'rotate(38deg)' }}
+        style={{ filter: 'drop-shadow(0px 2px 3px rgba(0,0,0,0.22))', transform: 'rotate(38deg)' }}
       >
         <defs>
           <linearGradient id={bladeId} x1="43" y1="8" x2="57" y2="62" gradientUnits="userSpaceOnUse">
             <stop stopColor="#F8FAFC" />
             <stop offset="0.55" stopColor="#CBD5E1" />
-            <stop offset="1" stopColor="#64748B" />
+            <stop offset="1" stopColor="#475569" />
           </linearGradient>
           <linearGradient id={goldId} x1="28" y1="58" x2="72" y2="70" gradientUnits="userSpaceOnUse">
             <stop stopColor="#FDE68A" />
             <stop offset="1" stopColor="#B45309" />
           </linearGradient>
         </defs>
-        <path d="M50 8 L57 20 L55 60 L45 60 L43 20 Z" fill={`url(#${bladeId})`} stroke="#334155" strokeWidth="1.5" />
+        <path d="M50 8 L57 20 L55 60 L45 60 L43 20 Z" fill={`url(#${bladeId})`} stroke="#1E293B" strokeWidth="1.5" />
         <path d="M50 10 L50 60" stroke="#94A3B8" strokeWidth="1.5" />
-        <path d="M26 59 L74 59 L68 68 L32 68 Z" fill={`url(#${goldId})`} stroke="#92400E" strokeWidth="2" />
-        <path d="M45 68 L55 68 L53 88 L47 88 Z" fill="#334155" stroke="#0F172A" strokeWidth="1.5" />
+        <path d="M26 59 L74 59 L68 68 L32 68 Z" fill={`url(#${goldId})`} stroke="#78350F" strokeWidth="2" />
+        <path d="M45 68 L55 68 L53 88 L47 88 Z" fill="#1E3A8A" stroke="#0F172A" strokeWidth="1.5" />
         <circle cx="50" cy="90" r="6" fill="#DC2626" stroke="#7F1D1D" strokeWidth="1.5" />
       </svg>
     );
@@ -101,7 +107,7 @@ export const SuitIcon = ({ suit, size = 44 }) => {
         viewBox="0 0 100 100"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        style={{ filter: 'drop-shadow(0px 3px 4px rgba(0,0,0,0.22))', transform: 'rotate(14deg)' }}
+        style={{ filter: 'drop-shadow(0px 2px 3px rgba(0,0,0,0.22))', transform: 'rotate(14deg)' }}
       >
         <defs>
           <linearGradient id={woodId} x1="34" y1="10" x2="66" y2="90" gradientUnits="userSpaceOnUse">
@@ -123,41 +129,109 @@ export const SuitIcon = ({ suit, size = 44 }) => {
   return null;
 };
 
+// Classic Spanish pip positions (normalized x%, y%, flipped)
+const PIP_LAYOUTS = {
+  2: [
+    { x: 50, y: 24, flip: false },
+    { x: 50, y: 76, flip: true }
+  ],
+  3: [
+    { x: 50, y: 20, flip: false },
+    { x: 50, y: 50, flip: false },
+    { x: 50, y: 80, flip: true }
+  ],
+  4: [
+    { x: 29, y: 24, flip: false },
+    { x: 71, y: 24, flip: false },
+    { x: 29, y: 76, flip: true },
+    { x: 71, y: 76, flip: true }
+  ],
+  5: [
+    { x: 29, y: 22, flip: false },
+    { x: 71, y: 22, flip: false },
+    { x: 50, y: 50, flip: false },
+    { x: 29, y: 78, flip: true },
+    { x: 71, y: 78, flip: true }
+  ],
+  6: [
+    { x: 29, y: 20, flip: false },
+    { x: 71, y: 20, flip: false },
+    { x: 29, y: 50, flip: false },
+    { x: 71, y: 50, flip: false },
+    { x: 29, y: 80, flip: true },
+    { x: 71, y: 80, flip: true }
+  ],
+  7: [
+    { x: 29, y: 18, flip: false },
+    { x: 71, y: 18, flip: false },
+    { x: 50, y: 36, flip: false },
+    { x: 29, y: 54, flip: false },
+    { x: 71, y: 54, flip: false },
+    { x: 29, y: 82, flip: true },
+    { x: 71, y: 82, flip: true }
+  ]
+};
+
+const PintaBar = ({ cuts, position, color }) => {
+  const segments = cuts + 1;
+  return (
+    <div className={`pinta-bar pinta-${position}`} aria-hidden="true">
+      {Array.from({ length: segments }).map((_, i) => (
+        <span key={i} className="pinta-seg" style={{ backgroundColor: color }} />
+      ))}
+    </div>
+  );
+};
+
 export const PlayingCard = ({
   card,
   faceDown = false,
+  cardBack = 'classic',
   selected = false,
   highlighted = false,
   disabled = false,
   compact = false,
   dealIndex = 0,
   fanAngle = 0,
+  rotation = 0,
   onDragStart,
   onClick,
   style = {}
 }) => {
   const isHidden = faceDown || !card || card.hidden;
-  const delay = Math.min(dealIndex * 0.035, 0.3);
+  const delay = Math.min(dealIndex * 0.032, 0.28);
 
   if (isHidden) {
     return (
       <motion.div
         layout
         initial={{ opacity: 0, scale: 0.78, y: -18 }}
-        animate={{ opacity: 1, scale: 1, y: 0, rotate: fanAngle }}
+        animate={{ opacity: 1, scale: 1, y: 0, rotate: fanAngle || rotation }}
         exit={{ opacity: 0, scale: 0.75 }}
         transition={{ type: 'spring', stiffness: 320, damping: 22, delay }}
-        className={`playing-card facedown ${compact ? 'card-compact' : ''} ${highlighted ? 'card-highlighted' : ''}`}
+        className={`playing-card facedown back-${cardBack} ${compact ? 'card-compact' : ''} ${highlighted ? 'card-highlighted' : ''}`}
         draggable={Boolean(onDragStart) && !disabled}
         onDragStart={onDragStart}
         onClick={onClick}
         style={style}
-      />
+      >
+        {cardBack === 'talavera' && (
+          <img
+            src="./art/back-talavera.png"
+            alt=""
+            className="card-back-art"
+            draggable={false}
+          />
+        )}
+      </motion.div>
     );
   }
 
-  const suitInfo = SUIT_META[card.suit] || { color: '#1e293b', label: card.suit };
+  const suitInfo = SUIT_META[card.suit] || { color: '#1e293b', label: card.suit, pintaCuts: 0 };
   const figureTag = getCardShortLabel(card.value);
+  const courtSrc = COURT_ART[card.value];
+  const pips = PIP_LAYOUTS[card.value];
+  const targetRotation = selected ? 0 : (fanAngle || rotation);
 
   return (
     <motion.div
@@ -167,13 +241,13 @@ export const PlayingCard = ({
         opacity: disabled ? 0.55 : 1,
         scale: selected ? 1.04 : 1,
         y: selected ? -18 : 0,
-        rotate: selected ? 0 : fanAngle,
+        rotate: targetRotation,
         rotateY: 0
       }}
       whileHover={!disabled && onClick ? { y: selected ? -22 : -10, scale: 1.05 } : undefined}
       exit={{ opacity: 0, scale: 0.78, y: -16 }}
       transition={{ type: 'spring', stiffness: 340, damping: 24, delay }}
-      className={`playing-card ${compact ? 'card-compact' : ''} ${selected ? 'card-selected' : ''} ${highlighted ? 'card-highlighted' : ''}`}
+      className={`playing-card spanish-card ${compact ? 'card-compact' : ''} ${selected ? 'card-selected' : ''} ${highlighted ? 'card-highlighted' : ''}`}
       draggable={Boolean(onDragStart) && !disabled}
       onDragStart={onDragStart}
       onClick={!disabled ? onClick : undefined}
@@ -183,22 +257,62 @@ export const PlayingCard = ({
       }}
       title={`${card.value} de ${suitInfo.label}`}
     >
+      {/* Marco interno con pinta española */}
+      <div className="spanish-inner-frame">
+        <PintaBar cuts={suitInfo.pintaCuts ?? 0} position="top" color={suitInfo.color} />
+        <PintaBar cuts={suitInfo.pintaCuts ?? 0} position="bottom" color={suitInfo.color} />
+      </div>
+
+      {/* Esquina superior izquierda */}
       <div className="card-corner top-left" style={{ color: suitInfo.color }}>
         <span className="card-value">{card.value}</span>
         {figureTag && !compact && <span className="card-figure-tag">{figureTag}</span>}
         <span className="card-mini-suit">
-          <SuitIcon suit={card.suit} size={compact ? 11 : 15} />
+          <SuitIcon suit={card.suit} size={compact ? 10 : 13} />
         </span>
       </div>
 
-      <div className="card-suit">
-        <SuitIcon suit={card.suit} size={compact ? 26 : 44} />
-      </div>
+      {/* Centro artístico según carta */}
+      {courtSrc ? (
+        <div className="court-art-wrap">
+          <img
+            src={courtSrc}
+            alt={figureTag || ''}
+            className="court-art-img"
+            draggable={false}
+          />
+          <span className="court-suit-medallion">
+            <SuitIcon suit={card.suit} size={compact ? 14 : 18} />
+          </span>
+        </div>
+      ) : !compact && pips ? (
+        <div className="pips-area" aria-hidden="true">
+          {pips.map((pip, idx) => (
+            <span
+              key={idx}
+              className="pip-item"
+              style={{
+                left: `${pip.x}%`,
+                top: `${pip.y}%`,
+                transform: `translate(-50%, -50%) ${pip.flip ? 'rotate(180deg)' : ''}`
+              }}
+            >
+              <SuitIcon suit={card.suit} size={card.value >= 6 ? 15 : 17} />
+            </span>
+          ))}
+        </div>
+      ) : (
+        <div className="card-suit">
+          {card.value === 1 && !compact && <span className="ace-halo" style={{ borderColor: suitInfo.color }} />}
+          <SuitIcon suit={card.suit} size={compact ? 24 : 46} />
+        </div>
+      )}
 
+      {/* Esquina inferior derecha */}
       <div className="card-corner bottom-right" style={{ color: suitInfo.color }}>
         <span className="card-value">{card.value}</span>
         <span className="card-mini-suit">
-          <SuitIcon suit={card.suit} size={compact ? 10 : 13} />
+          <SuitIcon suit={card.suit} size={compact ? 9 : 12} />
         </span>
       </div>
     </motion.div>

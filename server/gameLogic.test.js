@@ -9,6 +9,9 @@ const {
   isValidMeld,
   canExtendMeld,
   findAllValidMelds,
+  findExactMeldPartition,
+  canDeclareConquian,
+  validateTableRemeld,
   chooseExchangeCard,
   pickCardToDiscard,
   planAITurn
@@ -143,4 +146,49 @@ test('planAITurn uses discard or deck to form or extend melds', () => {
   assert.equal(plan.meldAction.meldType, 'corrida');
   assert.deepEqual(plan.meldAction.cards.map(x => x.id), ['oros-1', 'oros-2', 'oros-3']);
   assert.ok(plan.discardCard);
+});
+
+test('findExactMeldPartition & canDeclareConquian solve screenshot bug case (2 cuartetos + 4 espadas)', () => {
+  const tableCards = [
+    c('oros', 2), c('copas', 2), c('espadas', 2), c('bastos', 2),
+    c('oros', 3), c('copas', 3), c('espadas', 3), c('bastos', 3)
+  ];
+  const handCards = [c('espadas', 4)];
+
+  const partition = findExactMeldPartition([...tableCards, ...handCards]);
+  assert.ok(partition);
+  assert.equal(partition.length, 3);
+  assert.equal(partition.reduce((s, m) => s + m.cards.length, 0), 9);
+
+  const conq = canDeclareConquian(tableCards, handCards, null);
+  assert.equal(conq.valid, true);
+  assert.equal(conq.useTopDiscard, false);
+  assert.equal(conq.melds.length, 3);
+});
+
+test('canDeclareConquian wins by taking 9th card from discard and splitting existing melds', () => {
+  const tableCards = [
+    c('oros', 2), c('copas', 2), c('espadas', 2), c('bastos', 2),
+    c('oros', 3), c('copas', 3), c('espadas', 3), c('bastos', 3)
+  ];
+  const conq = canDeclareConquian(tableCards, [], c('espadas', 4));
+  assert.equal(conq.valid, true);
+  assert.equal(conq.useTopDiscard, true);
+  assert.equal(conq.melds.length, 3);
+});
+
+test('validateTableRemeld allows splitting a 4-card corrida to form a new tercia', () => {
+  const tableCards = [c('oros', 4), c('oros', 5), c('oros', 6), c('oros', 7)];
+  const remeld = validateTableRemeld(tableCards, [c('copas', 7)], c('espadas', 7));
+  assert.equal(remeld.valid, true);
+  assert.equal(remeld.melds.length, 2);
+});
+
+test('findExactMeldPartition returns null for unpartitionable 9 cards', () => {
+  const cards = [
+    c('oros', 1), c('oros', 2), c('oros', 3),
+    c('copas', 5), c('copas', 6), c('copas', 7),
+    c('espadas', 10), c('bastos', 12), c('oros', 11)
+  ];
+  assert.equal(findExactMeldPartition(cards), null);
 });

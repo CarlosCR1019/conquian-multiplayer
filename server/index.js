@@ -8,6 +8,9 @@ const {
   generateDeck,
   isValidMeld,
   canExtendMeld,
+  findExactMeldPartition,
+  canDeclareConquian,
+  validateTableRemeld,
   chooseExchangeCard,
   planAITurn
 } = require('./gameLogic');
@@ -24,6 +27,8 @@ const io = new Server(server, {
 });
 
 const PORT = process.env.PORT || 3001;
+const RECONNECT_GRACE_MS = 45000;
+const ALLOWED_REACTIONS = new Set(['🔥', '😮', '👏', '😂', '😅', '👑']);
 const rooms = {};
 
 const formatMeldLabel = (meldType, cards) => {
@@ -38,6 +43,14 @@ const formatMeldLabel = (meldType, cards) => {
   return `un grupo (${cards.length} cartas)`;
 };
 
+const clearRoomDisconnectTimers = (room) => {
+  if (!room?.disconnectTimers) return;
+  for (const timer of Object.values(room.disconnectTimers)) {
+    clearTimeout(timer);
+  }
+  room.disconnectTimers = {};
+};
+
 const sanitizeRoomForPlayer = (room, viewerId) => {
   const sanitizedPlayers = {};
   for (const [playerId, player] of Object.entries(room.players)) {
@@ -46,6 +59,7 @@ const sanitizeRoomForPlayer = (room, viewerId) => {
       id: player.id,
       name: player.name,
       isBot: Boolean(player.isBot),
+      disconnected: Boolean(player.disconnected),
       handCount: player.hand.length,
       hand: revealHand
         ? player.hand
@@ -103,6 +117,32 @@ const emitRoomState = (roomId) => {
   }
 };
 
+const applyWinningPartition = (room, playerId, melds, popDiscard = false) => {
+  const otherMelds = room.table.filter(g => g.ownerId !== playerId);
+  const winningMelds = melds.map(m => ({
+    ownerId: playerId,
+    type: m.type,
+    cards: m.cards
+  }));
+  room.table = [...otherMelds, ...winningMelds];
+  if (room.players[playerId]) {
+    room.players[playerId].hand = [];
+  }
+  if (popDiscard && room.discard.length > 0) {
+    room.discard.pop();
+  }
+  room.winner = playerId;
+  room.winReason = '¡CONQUIÁN! Completó 9 cartas válidas en mesa.';
+  room.aiThinking = false;
+  room.mustDiscard = false;
+  room.lastAction = {
+    id: Date.now(),
+    type: 'conquian',
+    actorId: playerId,
+    text: `¡CONQUIÁN de ${room.players[playerId]?.name || 'Jugador'}!`
+  };
+};
+
 const checkWinnerForPlayer = (room, playerId) => {
   const tableCards = room.table
     .filter(g => g.ownerId === playerId)
@@ -115,6 +155,21 @@ const checkWinnerForPlayer = (room, playerId) => {
     room.mustDiscard = false;
     return true;
   }
+
+  if (room.gameMode === 'classic') {
+    const player = room.players[playerId];
+    const ownTableCards = room.table
+      .filter(g => g.ownerId === playerId)
+      .flatMap(g => g.cards);
+    if (player && ownTableCards.length + player.hand.length >= 9) {
+      const partition = findExactMeldPartition([...ownTableCards, ...player.hand]);
+      if (partition) {
+        applyWinningPartition(room, playerId, partition, false);
+        return true;
+      }
+    }
+  }
+
   return false;
 };
 
@@ -191,13 +246,24 @@ const runAITurn = (roomId) => {
       emitRoomState(roomId);
     }
 
-    // Step 2: Meld or extend if planned
+    // Step 2: Meld, extend, or declare Conquián
     setTimeout(() => {
       if (!isTurnStillValid()) return;
       const roomAfterDraw = rooms[roomId];
       const botPlayer = roomAfterDraw.players[botId];
 
       if (plan.meldAction) {
+        if (plan.meldAction.type === 'conquian') {
+          const popDiscard = Boolean(
+            plan.meldAction.sourceCard &&
+            roomAfterDraw.discard.length > 0 &&
+            roomAfterDraw.discard[roomAfterDraw.discard.length - 1].id === plan.meldAction.sourceCard.id
+          );
+          applyWinningPartition(roomAfterDraw, botId, plan.meldAction.melds, popDiscard);
+          emitRoomState(roomId);
+          return;
+        }
+
         if (plan.meldAction.sourceCard && roomAfterDraw.discard.length > 0) {
           const top = roomAfterDraw.discard[roomAfterDraw.discard.length - 1];
           if (top.id === plan.meldAction.sourceCard.id) {
@@ -257,7 +323,6 @@ const runAITurn = (roomId) => {
 
         roomFinal.aiThinking = false;
         if (!plan.meldAction && roomFinal.deck.length === 0) {
-          // If deck is empty and AI couldn't use top discard, check draw
           if (roomFinal.discard.length === 0) {
             roomFinal.winner = 'empate';
             roomFinal.winReason = 'Se agotaron las cartas del mazo.';
@@ -279,7 +344,7 @@ const runAITurn = (roomId) => {
 };
 
 io.on('connection', (socket) => {
-  socket.on('createRoom', ({ roomId, playerName, isBotMatch, difficulty = 'medium', gameMode = 'classic' }, callback) => {
+  socket.on('createRoom', ({ roomId, playerName, isBotMatch, difficulty = 'medium', gameMode = 'classic', playerToken }, callback) => {
     if (!roomId || rooms[roomId]) {
       return callback?.({ success: false, error: 'La sala ya existe o es inválida' });
     }
@@ -310,22 +375,27 @@ io.on('connection', (socket) => {
       lastAction: null,
       aiThinking: false,
       turnNumber: 1,
-      gameId: null
+      gameId: null,
+      disconnectTimers: {}
     };
 
     socket.join(roomId);
     rooms[roomId].players[socket.id] = {
       id: socket.id,
+      token: playerToken || socket.id,
       name: playerName || 'Jugador 1',
       isBot: false,
+      disconnected: false,
       hand: []
     };
 
     if (isBotMatch) {
       rooms[roomId].players['bot_1'] = {
         id: 'bot_1',
+        token: 'bot_1',
         name: diffCfg.botName,
         isBot: true,
+        disconnected: false,
         hand: []
       };
     }
@@ -333,13 +403,15 @@ io.on('connection', (socket) => {
     callback?.({ success: true, room: sanitizeRoomForPlayer(rooms[roomId], socket.id) });
   });
 
-  socket.on('joinRoom', ({ roomId, playerName }, callback) => {
+  socket.on('joinRoom', ({ roomId, playerName, playerToken }, callback) => {
     const room = rooms[roomId];
     if (room && Object.keys(room.players).length < 2 && !room.isBotMatch) {
       room.players[socket.id] = {
         id: socket.id,
+        token: playerToken || socket.id,
         name: playerName || 'Jugador 2',
         isBot: false,
+        disconnected: false,
         hand: []
       };
       socket.join(roomId);
@@ -350,17 +422,74 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('rejoinRoom', ({ roomId, playerToken }, callback) => {
+    const room = rooms[roomId];
+    if (!room || !playerToken) {
+      return callback?.({ success: false, error: 'Sala no disponible para reconexión.' });
+    }
+
+    const entry = Object.entries(room.players).find(([, p]) => !p.isBot && p.token === playerToken);
+    if (!entry) {
+      return callback?.({ success: false, error: 'Sesión no encontrada en esta sala.' });
+    }
+
+    const [oldSocketId, player] = entry;
+    if (room.disconnectTimers?.[playerToken]) {
+      clearTimeout(room.disconnectTimers[playerToken]);
+      delete room.disconnectTimers[playerToken];
+    }
+
+    if (oldSocketId !== socket.id) {
+      delete room.players[oldSocketId];
+      room.players[socket.id] = {
+        ...player,
+        id: socket.id,
+        disconnected: false
+      };
+
+      for (const group of room.table) {
+        if (group.ownerId === oldSocketId) group.ownerId = socket.id;
+      }
+      if (room.currentTurn === oldSocketId) room.currentTurn = socket.id;
+      if (room.winner === oldSocketId) room.winner = socket.id;
+      if (room.exchangeSelections && Object.prototype.hasOwnProperty.call(room.exchangeSelections, oldSocketId)) {
+        room.exchangeSelections[socket.id] = room.exchangeSelections[oldSocketId];
+        delete room.exchangeSelections[oldSocketId];
+      }
+    } else {
+      player.disconnected = false;
+    }
+
+    socket.join(roomId);
+    room.lastAction = {
+      id: Date.now(),
+      type: 'info',
+      actorId: socket.id,
+      text: `${player.name} se reconectó a la mesa`
+    };
+    callback?.({ success: true, room: sanitizeRoomForPlayer(room, socket.id) });
+    emitRoomState(roomId);
+  });
+
   socket.on('leaveRoom', ({ roomId }) => {
     const room = rooms[roomId];
     if (!room) return;
+
+    const leavingPlayer = room.players[socket.id];
+    if (leavingPlayer?.token && room.disconnectTimers?.[leavingPlayer.token]) {
+      clearTimeout(room.disconnectTimers[leavingPlayer.token]);
+      delete room.disconnectTimers[leavingPlayer.token];
+    }
 
     delete room.players[socket.id];
     socket.leave(roomId);
 
     const remainingIds = Object.keys(room.players);
     if (remainingIds.length === 0 || (remainingIds.length === 1 && room.isBotMatch)) {
+      clearRoomDisconnectTimers(room);
       delete rooms[roomId];
     } else {
+      clearRoomDisconnectTimers(room);
       room.winner = remainingIds[0];
       room.winReason = 'Tu oponente abandonó la sala.';
       room.aiThinking = false;
@@ -484,7 +613,35 @@ io.on('connection', (socket) => {
     callback?.({ success: true, card: drawn });
   });
 
-  socket.on('submitMeld', ({ roomId, cardIds = [], includeTopDiscard = false }, callback) => {
+  socket.on('declareConquian', ({ roomId }, callback) => {
+    const room = rooms[roomId];
+    if (!room || room.phase !== 'playing' || room.winner) {
+      return callback?.({ success: false, error: 'La partida no está activa.' });
+    }
+    if (room.currentTurn !== socket.id && room.gameMode === 'classic') {
+      return callback?.({ success: false, error: '¡Espera tu turno!' });
+    }
+    const player = room.players[socket.id];
+    if (!player) return callback?.({ success: false, error: 'Jugador no encontrado.' });
+
+    const ownTableCards = room.table
+      .filter(g => g.ownerId === socket.id)
+      .flatMap(g => g.cards);
+    const topDiscard = !room.mustDiscard && room.discard.length > 0
+      ? room.discard[room.discard.length - 1]
+      : null;
+
+    const check = canDeclareConquian(ownTableCards, player.hand, topDiscard);
+    if (!check.valid) {
+      return callback?.({ success: false, error: 'Aún no tienes 9 cartas válidas combinables en mesa.' });
+    }
+
+    applyWinningPartition(room, socket.id, check.melds, check.useTopDiscard);
+    emitRoomState(roomId);
+    callback?.({ success: true });
+  });
+
+  socket.on('submitMeld', ({ roomId, cardIds = [], tableCardIds = [], includeTopDiscard = false }, callback) => {
     const room = rooms[roomId];
     if (!room || room.phase !== 'playing' || room.winner) {
       return callback?.({ success: false, error: 'La partida no está activa.' });
@@ -499,13 +656,25 @@ io.on('connection', (socket) => {
     const player = room.players[socket.id];
     if (!player) return callback?.({ success: false, error: 'Jugador no encontrado.' });
 
-    const uniqueIds = [...new Set(cardIds)];
-    const handCards = uniqueIds
+    const uniqueHandIds = [...new Set(cardIds)];
+    const handCards = uniqueHandIds
       .map(id => player.hand.find(c => c.id === id))
       .filter(Boolean);
 
-    if (handCards.length !== uniqueIds.length) {
+    if (handCards.length !== uniqueHandIds.length) {
       return callback?.({ success: false, error: 'Alguna carta seleccionada no está en tu mano.' });
+    }
+
+    const uniqueTableIds = [...new Set(tableCardIds)];
+    const ownTableCards = room.table
+      .filter(g => g.ownerId === socket.id)
+      .flatMap(g => g.cards);
+    const selectedTableCards = uniqueTableIds
+      .map(id => ownTableCards.find(c => c.id === id))
+      .filter(Boolean);
+
+    if (selectedTableCards.length !== uniqueTableIds.length) {
+      return callback?.({ success: false, error: 'Alguna carta seleccionada de la mesa no te pertenece.' });
     }
 
     const topDiscard = includeTopDiscard && room.discard.length > 0
@@ -516,9 +685,65 @@ io.on('connection', (socket) => {
       return callback?.({ success: false, error: 'No hay carta en el pozo.' });
     }
 
-    const combinedCards = topDiscard ? [...handCards, topDiscard] : handCards;
+    const combinedCards = [
+      ...selectedTableCards,
+      ...handCards,
+      ...(topDiscard ? [topDiscard] : [])
+    ];
     if (combinedCards.length === 0) {
       return callback?.({ success: false, error: 'Selecciona cartas para bajar.' });
+    }
+
+    // Reacomodo de cartas propias en mesa + mano/pozo
+    if (selectedTableCards.length > 0 && room.gameMode === 'classic') {
+      const meldCheck = isValidMeld(combinedCards);
+      if (!meldCheck.valid) {
+        return callback?.({
+          success: false,
+          error: 'Las cartas seleccionadas deben formar una Tercia o Corrida válida.'
+        });
+      }
+
+      const remainingTableCards = ownTableCards.filter(c => !uniqueTableIds.includes(c.id));
+      let remainingPartition = [];
+      if (remainingTableCards.length > 0) {
+        remainingPartition = findExactMeldPartition(remainingTableCards);
+        if (!remainingPartition) {
+          return callback?.({
+            success: false,
+            error: 'Al tomar esas cartas de tu mesa, los juegos restantes no quedan válidos.'
+          });
+        }
+      }
+
+      const usedHandIds = new Set(handCards.map(c => c.id));
+      player.hand = player.hand.filter(c => !usedHandIds.has(c.id));
+      if (topDiscard) {
+        room.discard.pop();
+      }
+
+      const otherMelds = room.table.filter(g => g.ownerId !== socket.id);
+      const rebuiltMelds = [
+        ...remainingPartition.map(m => ({ ownerId: socket.id, type: m.type, cards: m.cards })),
+        { ownerId: socket.id, type: meldCheck.type, cards: meldCheck.sortedCards }
+      ];
+      room.table = [...otherMelds, ...rebuiltMelds];
+
+      const label = formatMeldLabel(meldCheck.type, meldCheck.sortedCards);
+      room.lastAction = {
+        id: Date.now(),
+        type: 'meld',
+        actorId: socket.id,
+        text: `${player.name} reacomodó y bajó ${label}`
+      };
+
+      const won = checkWinnerForPlayer(room, socket.id);
+      if (!won && topDiscard && player.hand.length > 0) {
+        room.mustDiscard = true;
+      }
+
+      emitRoomState(roomId);
+      return callback?.({ success: true, meldType: meldCheck.type });
     }
 
     let meldType = 'custom';
@@ -687,7 +912,6 @@ io.on('connection', (socket) => {
       return;
     }
 
-    // In Classic mode, validate deck draw and prevent partial/invalid melds
     if (room.gameMode === 'classic') {
       if ((fromZone === 'deck' || fromZone === 'discard') && toZone === 'hand') {
         socket.emit('actionError', {
@@ -882,13 +1106,30 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('sendReaction', ({ roomId, emoji }) => {
+    const room = rooms[roomId];
+    const player = room?.players?.[socket.id];
+    if (!room || !player || !ALLOWED_REACTIONS.has(emoji)) return;
+
+    io.to(roomId).emit('reaction', {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      senderId: socket.id,
+      senderName: player.name,
+      emoji
+    });
+  });
+
   socket.on('disconnect', () => {
     for (const roomId of Object.keys(rooms)) {
       const room = rooms[roomId];
-      if (room.players[socket.id]) {
+      const player = room.players[socket.id];
+      if (!player) continue;
+
+      if (room.isBotMatch || room.phase === 'lobby' || room.winner) {
         delete room.players[socket.id];
         const remainingIds = Object.keys(room.players);
         if (remainingIds.length === 0 || (remainingIds.length === 1 && room.isBotMatch)) {
+          clearRoomDisconnectTimers(room);
           delete rooms[roomId];
         } else {
           room.winner = remainingIds[0];
@@ -896,7 +1137,43 @@ io.on('connection', (socket) => {
           room.aiThinking = false;
           emitRoomState(roomId);
         }
+        continue;
       }
+
+      // PvP active match: grace period for automatic reconnect
+      player.disconnected = true;
+      const token = player.token;
+      room.lastAction = {
+        id: Date.now(),
+        type: 'info',
+        text: `${player.name} se desconectó — esperando reconexión (45s)...`
+      };
+      emitRoomState(roomId);
+
+      if (room.disconnectTimers[token]) {
+        clearTimeout(room.disconnectTimers[token]);
+      }
+
+      const disconnectedId = socket.id;
+      room.disconnectTimers[token] = setTimeout(() => {
+        const latestRoom = rooms[roomId];
+        if (!latestRoom || latestRoom.winner) return;
+        const stillDisconnected = latestRoom.players[disconnectedId];
+        if (!stillDisconnected || !stillDisconnected.disconnected) return;
+
+        delete latestRoom.players[disconnectedId];
+        delete latestRoom.disconnectTimers[token];
+        const remaining = Object.keys(latestRoom.players);
+        if (remaining.length === 0) {
+          clearRoomDisconnectTimers(latestRoom);
+          delete rooms[roomId];
+        } else {
+          latestRoom.winner = remaining[0];
+          latestRoom.winReason = `${stillDisconnected.name} no regresó a tiempo.`;
+          latestRoom.aiThinking = false;
+          emitRoomState(roomId);
+        }
+      }, RECONNECT_GRACE_MS);
     }
   });
 });
