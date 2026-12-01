@@ -10,6 +10,7 @@ const {
   checkLoteriaWin,
   evaluateHoldemShowdown
 } = require('./multiGameRooms');
+const { pruneDisconnectedHumans } = require('./roomSessionHelpers');
 
 test('listOpenRooms filters public waiting lobbies cleanly', () => {
   const rooms = {
@@ -79,4 +80,80 @@ test('multiGameRooms Brisca, Domino, Loteria, and Holdem engines compute exact o
     { id: 'spades-3', suit: 'spades', rank: 3 }
   ]);
   assert.deepEqual(sd.winnerIds, ['p1', 'p2']);
+});
+
+test('Brisca multi-player trick resolution and deck sizes remain consistent with null trumpCard (string trumpSuit)', () => {
+  for (const playerCount of [2, 3, 4]) {
+    const deck = createBriscaDeckForPlayers(playerCount);
+    assert.equal(deck.length % playerCount, 0);
+    assert.equal(deck.reduce((sum, card) => sum + (({ 1: 11, 3: 10, 12: 4, 11: 3, 10: 2 })[card.value] || 0), 0) > 100, true);
+  }
+
+  // Final tricks after muestra has been drawn: trumpCard is null, only trumpSuit string ('copas') remains
+  const trumpCard = null;
+  const trumpSuit = 'copas';
+  const trick = resolveBriscaTrickMulti([
+    { actorId: 'p1', card: { id: 'oros-1', suit: 'oros', value: 1 } },
+    { actorId: 'bot_1', card: { id: 'copas-7', suit: 'copas', value: 7 } },
+    { actorId: 'bot_2', card: { id: 'oros-3', suit: 'oros', value: 3 } },
+    { actorId: 'bot_3', card: { id: 'bastos-12', suit: 'bastos', value: 12 } }
+  ], trumpCard?.suit || trumpSuit);
+
+  assert.equal(trick.winnerId, 'bot_1');
+  assert.equal(trick.points, 25); // 11 + 0 + 10 + 4
+
+  const sanitized = sanitizePartyRoom({
+    id: 'BR-TEST',
+    gameType: 'brisca',
+    hostId: 'p1',
+    phase: 'playing',
+    deck: [],
+    trumpCard: null,
+    trumpSuit: 'copas',
+    trickPlays: [],
+    players: {
+      p1: { id: 'p1', name: 'Carlos', points: 42, hand: [{ id: 'copas-3', suit: 'copas', value: 3 }] },
+      bot_1: { id: 'bot_1', name: 'Bot', isBot: true, points: 25, hand: [{ id: 'oros-4', suit: 'oros', value: 4 }] }
+    }
+  }, 'p1');
+  assert.equal(sanitized.trumpCard, null);
+  assert.equal(sanitized.trumpSuit, 'copas');
+  assert.equal(sanitized.deckCount, 0);
+});
+
+test('pruneDisconnectedHumans removes stale disconnected seats, clears timers, and preserves connected humans/bots', () => {
+  let cleared = false;
+  const fakeTimer = setTimeout(() => {}, 5000);
+  fakeTimer.unref?.();
+  const clearWrapper = setTimeout(() => { cleared = true; }, 5000);
+  clearWrapper.unref?.();
+
+  const room = {
+    hostId: 'ghost',
+    disconnectTimers: {
+      'tok-ghost': fakeTimer,
+      'tok-live': clearWrapper
+    },
+    exchangeSelections: {
+      ghost: 'oros-1',
+      live: 'copas-2'
+    },
+    players: {
+      ghost: { id: 'ghost', name: 'Ghost', token: 'tok-ghost', disconnected: true, isBot: false },
+      live: { id: 'live', name: 'Live', token: 'tok-live', disconnected: false, isBot: false },
+      bot_1: { id: 'bot_1', name: 'Bot', disconnected: false, isBot: true }
+    }
+  };
+
+  const removed = pruneDisconnectedHumans(room);
+  assert.equal(removed.length, 1);
+  assert.equal(removed[0].id, 'ghost');
+  assert.equal(room.players.ghost, undefined);
+  assert.equal(room.disconnectTimers['tok-ghost'], undefined);
+  assert.equal(room.exchangeSelections.ghost, undefined);
+  assert.equal(room.hostId, 'live');
+  assert.ok(room.players.live);
+  assert.ok(room.players.bot_1);
+  clearTimeout(clearWrapper);
+  assert.equal(cleared, false);
 });

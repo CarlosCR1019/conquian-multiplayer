@@ -1,4 +1,11 @@
 const BRISCA_SUITS = ['oros', 'copas', 'espadas', 'bastos'];
+const { pruneDisconnectedHumans } = require('./roomSessionHelpers');
+
+// Shared hook so index.js can nudge a party engine after a seat leaves/expires mid-match.
+const partyResumeHooks = { resume: null };
+const resumePartyRoom = (roomId) => {
+  if (typeof partyResumeHooks.resume === 'function') partyResumeHooks.resume(roomId);
+};
 const BRISCA_VALUES = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12];
 const ENGLISH_SUITS = ['spades', 'hearts', 'diamonds', 'clubs'];
 const ENGLISH_RANKS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
@@ -500,6 +507,7 @@ const cleanupPartyRoomTimers = (room) => {
     clearTimeout(room.botTimer);
     room.botTimer = null;
   }
+  room.trickResolving = false;
 };
 
 const migratePartyPlayerId = (room, oldId, newId) => {
@@ -669,11 +677,27 @@ const registerMultiGameHandlers = ({
   const stepBriscaServerTurn = (roomId) => {
     const room = rooms[roomId];
     if (!room || room.gameType !== 'brisca' || room.winner || room.phase !== 'playing') return;
+    if (room.trickResolving) return;
 
-    const pIds = Object.keys(room.players);
-    if ((room.trickPlays || []).length >= pIds.length) {
+    // Self-heal after seat changes (leave / timeout): drop plays from seats that no longer exist
+    // and make sure the turn points to a seated player that has not played in this trick yet.
+    const seatedIds = Object.keys(room.players);
+    room.trickPlays = (room.trickPlays || []).filter((play) => Boolean(room.players[play.actorId]));
+    const playedIds = new Set(room.trickPlays.map((play) => play.actorId));
+    if (room.trickPlays.length < seatedIds.length && (!room.players[room.currentTurn] || playedIds.has(room.currentTurn))) {
+      const lastActor = room.trickPlays.length > 0 ? room.trickPlays[room.trickPlays.length - 1].actorId : null;
+      room.currentTurn = lastActor
+        ? findNextPid(seatedIds, lastActor, (pid) => !playedIds.has(pid))
+        : (room.players[room.currentTurn] ? room.currentTurn : seatedIds[0] || null);
+      room.aiThinking = false;
+      emitRoomState(roomId);
+    }
+
+    const pIds = seatedIds;
+    if ((room.trickPlays || []).length >= pIds.length && pIds.length > 0) {
       room.currentTurn = null;
       room.aiThinking = false;
+      room.trickResolving = true;
       const resolved = resolveBriscaTrickMulti(room.trickPlays, room.trumpSuit);
       const winnerPlayer = room.players[resolved.winnerId];
       if (winnerPlayer) winnerPlayer.points = (winnerPlayer.points || 0) + resolved.points;
@@ -688,10 +712,16 @@ const registerMultiGameHandlers = ({
       cleanupPartyRoomTimers(room);
       room.botTimer = setTimeout(() => {
         const latest = rooms[roomId];
-        if (!latest || latest.winner || latest.phase !== 'playing') return;
+        if (!latest) return;
+        latest.trickResolving = false;
+        if (latest.winner || latest.phase !== 'playing') return;
 
         const pidsNow = Object.keys(latest.players);
-        const wIdx = Math.max(0, pidsNow.indexOf(resolved.winnerId));
+        // Re-derive the winner at fire time: the winner's socket id may have changed after a
+        // reconnect (seat migration) or the winner may have left the table during the pause.
+        let winnerNowId = resolveBriscaTrickMulti(latest.trickPlays, latest.trumpSuit).winnerId;
+        if (!latest.players[winnerNowId]) winnerNowId = pidsNow[0] || null;
+        const wIdx = Math.max(0, pidsNow.indexOf(winnerNowId));
         const drawOne = () => {
           if (latest.deck.length > 0) return latest.deck.shift();
           if (latest.trumpCard) {
@@ -708,7 +738,7 @@ const registerMultiGameHandlers = ({
         }
         latest.trickPlays = [];
 
-        if (Object.values(latest.players).every(p => p.hand.length === 0)) {
+        if (pidsNow.length === 0 || Object.values(latest.players).every(p => p.hand.length === 0)) {
           const standings = Object.values(latest.players).sort((a, b) => (b.points || 0) - (a.points || 0));
           const topPts = standings[0] ? standings[0].points : 0;
           const topWinners = standings.filter(p => (p.points || 0) === topPts);
@@ -722,7 +752,7 @@ const registerMultiGameHandlers = ({
           return;
         }
 
-        latest.currentTurn = resolved.winnerId;
+        latest.currentTurn = winnerNowId;
         emitRoomState(roomId);
         if (latest.currentTurn && latest.currentTurn.startsWith('bot_')) {
           stepBriscaServerTurn(roomId);
@@ -1104,6 +1134,23 @@ const registerMultiGameHandlers = ({
     }
   };
 
+  const resumePartyRoomEngine = (roomId) => {
+    const room = rooms[roomId];
+    if (!room || room.winner || room.phase !== 'playing') {
+      if (room && room.gameType === 'poker' && !room.winner && room.phase === 'betting'
+        && room.currentTurn && room.currentTurn.startsWith('bot_')) {
+        stepPokerBotTurn(roomId);
+      }
+      return;
+    }
+    if (room.gameType === 'brisca') {
+      stepBriscaServerTurn(roomId);
+    } else if (room.gameType === 'domino') {
+      if (room.currentTurn && room.currentTurn.startsWith('bot_')) stepDominoServerTurn(roomId);
+    }
+  };
+  partyResumeHooks.resume = resumePartyRoomEngine;
+
   socket.on('listRooms', ({ gameType } = {}, callback) => {
     callback?.({ success: true, rooms: listOpenRooms(rooms, gameType) });
   });
@@ -1226,6 +1273,7 @@ const registerMultiGameHandlers = ({
     if (room.hostId && room.hostId !== socket.id && room.phase !== 'lobby' && !room.winner) {
       return callback?.({ success: false, error: 'Solo el anfitrión puede reiniciar la partida en curso.' });
     }
+    pruneDisconnectedHumans(room);
     const pIds = Object.keys(room.players);
     if (pIds.length < 2) return callback?.({ success: false, error: 'Necesitas al menos 2 jugadores.' });
 
@@ -1257,7 +1305,13 @@ const registerMultiGameHandlers = ({
     if (!room || room.gameType !== 'brisca' || room.phase !== 'playing' || room.winner) {
       return callback?.({ success: false, error: 'La partida no está activa.' });
     }
+    if (room.trickResolving) {
+      return callback?.({ success: false, error: 'Resolviendo baza actual...' });
+    }
     if (room.currentTurn !== socket.id) return callback?.({ success: false, error: '¡Espera tu turno!' });
+    if (room.trickPlays.some(p => p.actorId === socket.id)) {
+      return callback?.({ success: false, error: 'Ya jugaste en esta baza.' });
+    }
     const player = room.players[socket.id];
     const card = player?.hand.find(c => c.id === cardId);
     if (!card) return callback?.({ success: false, error: 'Carta no encontrada.' });
@@ -1285,6 +1339,7 @@ const registerMultiGameHandlers = ({
     if (room.hostId && room.hostId !== socket.id && room.phase !== 'lobby' && !room.winner) {
       return callback?.({ success: false, error: 'Solo el anfitrión puede reiniciar la partida en curso.' });
     }
+    pruneDisconnectedHumans(room);
     const pIds = Object.keys(room.players);
     if (pIds.length < 2) return callback?.({ success: false, error: 'Necesitas al menos 2 jugadores.' });
 
@@ -1417,6 +1472,7 @@ const registerMultiGameHandlers = ({
     if (room.hostId && room.hostId !== socket.id && room.phase !== 'lobby' && !room.winner) {
       return callback?.({ success: false, error: 'Solo el anfitrión puede reiniciar la partida en curso.' });
     }
+    pruneDisconnectedHumans(room);
     if (Object.keys(room.players).length < 2) return callback?.({ success: false, error: 'Necesitas al menos 2 jugadores.' });
 
     cleanupPartyRoomTimers(room);
@@ -1549,6 +1605,7 @@ const registerMultiGameHandlers = ({
     if (room.hostId && room.hostId !== socket.id && room.phase !== 'lobby' && !room.winner) {
       return callback?.({ success: false, error: 'Solo el anfitrión puede reiniciar la partida en curso.' });
     }
+    pruneDisconnectedHumans(room);
     if (Object.keys(room.players).length < 2) return callback?.({ success: false, error: 'Necesitas al menos 2 jugadores.' });
 
     cleanupPartyRoomTimers(room);
@@ -1605,5 +1662,6 @@ module.exports = {
   migratePartyPlayerId,
   listOpenRooms,
   sanitizePartyRoom,
+  resumePartyRoom,
   registerMultiGameHandlers
 };

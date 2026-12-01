@@ -62,6 +62,7 @@ export const BriscaGame = ({
   const [botCount, setBotCount] = useState(1);
   const [deck, setDeck] = useState([]);
   const [trumpCard, setTrumpCard] = useState(null);
+  const [trumpSuit, setTrumpSuit] = useState('oros');
   const [seats, setSeats] = useState([]);
   const [trickPlays, setTrickPlays] = useState([]);
   const [turnIdx, setTurnIdx] = useState(0);
@@ -168,11 +169,18 @@ export const BriscaGame = ({
     }
   };
 
-  const stepNextActor = ({ nextSeats, nextPlays, currDeck, currTrump, nextActorIdx }) => {
+  const stepNextActor = ({ nextSeats, nextPlays, currDeck, currTrump, currTrumpSuit, nextActorIdx }) => {
     if (!activeMatchRef.current) return;
+    const effectiveTrumpSuit = currTrumpSuit || currTrump?.suit || trumpSuit || 'oros';
 
     if (nextPlays.length >= nextSeats.length) {
-      concludeTrick({ currSeats: nextSeats, completedPlays: nextPlays, currDeck, currTrump });
+      concludeTrick({
+        currSeats: nextSeats,
+        completedPlays: nextPlays,
+        currDeck,
+        currTrump,
+        currTrumpSuit: effectiveTrumpSuit
+      });
       return;
     }
 
@@ -192,7 +200,7 @@ export const BriscaGame = ({
     setStatusText(`${nextSeat.name} está eligiendo carta...`);
     timerRef.current = setTimeout(() => {
       if (!activeMatchRef.current) return;
-      const aiCard = chooseBriscaAIMoveMulti(nextSeat.hand, nextPlays, currTrump.suit, selectedDiff.id);
+      const aiCard = chooseBriscaAIMoveMulti(nextSeat.hand, nextPlays, effectiveTrumpSuit, selectedDiff.id);
       const updatedSeats = nextSeats.map((s, idx) =>
         idx === nextActorIdx ? { ...s, hand: s.hand.filter(c => c.id !== aiCard.id) } : s
       );
@@ -208,14 +216,16 @@ export const BriscaGame = ({
         nextPlays: updatedPlays,
         currDeck,
         currTrump,
+        currTrumpSuit: effectiveTrumpSuit,
         nextActorIdx: (nextActorIdx + 1) % updatedSeats.length
       });
     }, 620);
   };
 
-  const concludeTrick = ({ currSeats, completedPlays, currDeck, currTrump }) => {
+  const concludeTrick = ({ currSeats, completedPlays, currDeck, currTrump, currTrumpSuit }) => {
     setTurnIdx(-1);
-    const resolved = resolveBriscaTrickMulti(completedPlays, currTrump.suit);
+    const effectiveTrumpSuit = currTrumpSuit || currTrump?.suit || trumpSuit || 'oros';
+    const resolved = resolveBriscaTrickMulti(completedPlays, effectiveTrumpSuit);
     const winnerIdx = currSeats.findIndex(s => s.id === resolved.winnerId);
     const winnerSeat = currSeats[winnerIdx];
 
@@ -264,7 +274,14 @@ export const BriscaGame = ({
         finishMatch(nextSeats);
         return;
       }
-      stepNextActor({ nextSeats, nextPlays: [], currDeck: d, currTrump: tCard, nextActorIdx: winnerIdx });
+      stepNextActor({
+        nextSeats,
+        nextPlays: [],
+        currDeck: d,
+        currTrump: tCard,
+        currTrumpSuit: effectiveTrumpSuit,
+        nextActorIdx: winnerIdx
+      });
     }, 950);
   };
 
@@ -300,6 +317,7 @@ export const BriscaGame = ({
     activeMatchRef.current = true;
     setDeck(fresh);
     setTrumpCard(muestra);
+    setTrumpSuit(muestra.suit);
     setSeats(newSeats);
     setTrickPlays([]);
     setTurnIdx(0);
@@ -335,6 +353,7 @@ export const BriscaGame = ({
       nextPlays: updatedPlays,
       currDeck: deck,
       currTrump: trumpCard,
+      currTrumpSuit: trumpSuit,
       nextActorIdx: 1 % updatedSeats.length
     });
   };
@@ -377,7 +396,7 @@ export const BriscaGame = ({
 
   if (isOnline && onlineRoom.phase === 'lobby') {
     return (
-      <div className="app-container" data-theme={theme} data-table={equippedTable}>
+      <div className="app-container casino-hub-shell" data-theme={theme} data-table={equippedTable}>
         <OnlineWaitingRoom
           room={onlineRoom}
           myId={myId}
@@ -396,7 +415,7 @@ export const BriscaGame = ({
 
   if (!isOnline && phase === 'lobby') {
     return (
-      <div className="app-container" data-theme={theme} data-table={equippedTable}>
+      <div className="app-container casino-hub-shell" data-theme={theme} data-table={equippedTable}>
         {BriscaRules}
         <div className="lobby lobby-scrollable">
           <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="lobby-dashboard glass">
@@ -509,7 +528,7 @@ export const BriscaGame = ({
     : seats.slice(1);
   const displayDeckCount = isOnline ? (onlineRoom.deckCount ?? 0) : deck.length;
   const displayTrumpCard = isOnline ? onlineRoom.trumpCard : trumpCard;
-  const displayTrumpSuit = isOnline ? (onlineRoom.trumpSuit || 'oros') : (trumpCard?.suit || 'oros');
+  const displayTrumpSuit = isOnline ? (onlineRoom.trumpSuit || 'oros') : trumpSuit;
   const displayTrumpMeta = SUIT_META[displayTrumpSuit] || SUIT_META.oros;
   const displayTrickPlays = isOnline ? (onlineRoom.trickPlays || []) : trickPlays;
   const isMyTurn = isOnline
@@ -627,7 +646,12 @@ export const BriscaGame = ({
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '20px' }}>
                   {isOnline ? (
                     <>
-                      <button className="btn btn-gold" onClick={() => socket.emit('startBriscaRoom', { roomId: onlineRoom.id })}>
+                      <button
+                        className="btn btn-gold"
+                        onClick={() => socket.emit('startBriscaRoom', { roomId: onlineRoom.id }, (res) => {
+                          if (res && !res.success && res.error) addToast?.(res.error, 'warning');
+                        })}
+                      >
                         <RotateCcw size={16} /> Revancha
                       </button>
                       <button className="btn btn-ghost" onClick={onLeaveRoom}>Salir de Sala</button>

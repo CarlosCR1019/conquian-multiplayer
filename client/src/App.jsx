@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { io } from 'socket.io-client';
 import {
   ArrowDownUp,
@@ -29,21 +29,25 @@ import { PlayingCard } from './components/PlayingCard';
 import { GameHub } from './components/GameHub';
 import { Lobby } from './components/Lobby';
 import { OnlineWaitingRoom } from './components/OnlineRoomsPanel';
-import { EscobaGame } from './components/EscobaGame';
-import { BriscaGame } from './components/BriscaGame';
-import { SieteYMedioGame } from './components/SieteYMedioGame';
-import { BlackjackGame } from './components/BlackjackGame';
-import { TexasHoldemGame } from './components/TexasHoldemGame';
-import { VideoPokerGame } from './components/VideoPokerGame';
-import { SolitaireGame } from './components/SolitaireGame';
-import { HiLoGame } from './components/HiLoGame';
-import { DominoGame } from './components/DominoGame';
-import { LoteriaGame } from './components/LoteriaGame';
-import { BurroCastigadoGame } from './components/BurroCastigadoGame';
 import { GameGuideModal } from './components/GameGuideModal';
-import { GuidesCenter } from './components/GuidesCenter';
 import { GAME_GUIDES } from './data/gameGuides';
-import { ShopModal } from './components/ShopModal';
+
+const lazyNamed = (loader, exportName) =>
+  lazy(() => loader().then((m) => ({ default: m[exportName] })));
+
+const EscobaGame = lazyNamed(() => import('./components/EscobaGame'), 'EscobaGame');
+const BriscaGame = lazyNamed(() => import('./components/BriscaGame'), 'BriscaGame');
+const SieteYMedioGame = lazyNamed(() => import('./components/SieteYMedioGame'), 'SieteYMedioGame');
+const BlackjackGame = lazyNamed(() => import('./components/BlackjackGame'), 'BlackjackGame');
+const TexasHoldemGame = lazyNamed(() => import('./components/TexasHoldemGame'), 'TexasHoldemGame');
+const VideoPokerGame = lazyNamed(() => import('./components/VideoPokerGame'), 'VideoPokerGame');
+const SolitaireGame = lazyNamed(() => import('./components/SolitaireGame'), 'SolitaireGame');
+const HiLoGame = lazyNamed(() => import('./components/HiLoGame'), 'HiLoGame');
+const DominoGame = lazyNamed(() => import('./components/DominoGame'), 'DominoGame');
+const LoteriaGame = lazyNamed(() => import('./components/LoteriaGame'), 'LoteriaGame');
+const BurroCastigadoGame = lazyNamed(() => import('./components/BurroCastigadoGame'), 'BurroCastigadoGame');
+const GuidesCenter = lazyNamed(() => import('./components/GuidesCenter'), 'GuidesCenter');
+const ShopModal = lazyNamed(() => import('./components/ShopModal'), 'ShopModal');
 import {
   ConfirmModal,
   GameOverModal,
@@ -162,6 +166,8 @@ function App() {
   const xpRef = useRef(xp);
   const coinsRef = useRef(coins);
   const prevTurnRef = useRef(null);
+  const prevMustDecideOfferRef = useRef(false);
+  const lastTurnCueAtRef = useRef(0);
   const prevActionIdRef = useRef(null);
   const roomRef = useRef(null);
   const activeGameRef = useRef(activeGame);
@@ -427,6 +433,7 @@ function App() {
         prevTurnRef.current !== activeId
       ) {
         playSfx('turn');
+        lastTurnCueAtRef.current = Date.now();
       }
       prevTurnRef.current = updatedRoom.currentTurn;
 
@@ -780,6 +787,15 @@ function App() {
     isDiscardOpen &&
     !canDrawDeck
   );
+  useEffect(() => {
+    if (mustDecideOnOffer && !prevMustDecideOfferRef.current) {
+      if (Date.now() - lastTurnCueAtRef.current > 150) {
+        playSfx('turn');
+        lastTurnCueAtRef.current = Date.now();
+      }
+    }
+    prevMustDecideOfferRef.current = mustDecideOnOffer;
+  }, [mustDecideOnOffer]);
   const canPassTurn = Boolean(
     isMyTurn &&
     !room?.mustDiscard &&
@@ -1080,15 +1096,19 @@ function App() {
           setActiveGame('guides');
         }}
       />
-      <ShopModal
-        open={shopOpen}
-        onClose={() => setShopOpen(false)}
-        coins={coins}
-        unlockedItems={unlockedItems}
-        equippedBack={equippedBack}
-        equippedTable={equippedTable}
-        onPurchaseOrEquip={handleShopAction}
-      />
+      {shopOpen && (
+        <Suspense fallback={null}>
+          <ShopModal
+            open={shopOpen}
+            onClose={() => setShopOpen(false)}
+            coins={coins}
+            unlockedItems={unlockedItems}
+            equippedBack={equippedBack}
+            equippedTable={equippedTable}
+            onPurchaseOrEquip={handleShopAction}
+          />
+        </Suspense>
+      )}
       <ConfirmModal
         open={confirmState.open}
         title={confirmState.title}
@@ -1099,6 +1119,15 @@ function App() {
         onCancel={() => setConfirmState({ open: false })}
       />
 
+      <Suspense
+        fallback={(
+          <div className="app-container" data-theme={theme}>
+            <div className="glass" style={{ margin: 'auto', padding: '18px 26px', borderRadius: '14px' }}>
+              Cargando mesa...
+            </div>
+          </div>
+        )}
+      >
       {(activeGame === 'guides' && !room) ? (
         <GuidesCenter
           initialGameId={guideFocusId}
@@ -1563,7 +1592,7 @@ function App() {
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 10, scale: 0.96 }}
                     transition={{ duration: 0.22 }}
-                    className={`action-banner action-${room.lastAction.type || 'info'}`}
+                    className={`action-banner action-${room.lastAction.type || 'info'} ${mustDecideOnOffer ? 'offer-decision-banner' : ''}`}
                   >
                     <Sparkles size={14} />
                     <span>{room.lastAction.text}</span>
@@ -1734,7 +1763,7 @@ function App() {
                 {/* DISCARD PILE */}
                 <div className="pile-column">
                   <div
-                    className={`drop-zone pile-slot ${selectedDiscard ? 'pile-selected' : ''} ${dragOverZone === 'discard' ? 'drop-active' : ''}`}
+                    className={`drop-zone pile-slot ${selectedDiscard ? 'pile-selected' : ''} ${mustDecideOnOffer ? 'offer-active-ring' : ''} ${dragOverZone === 'discard' ? 'drop-active' : ''}`}
                     onDragOver={(e) => handleDragOver(e, 'discard')}
                     onDragLeave={handleDragLeave}
                     onDrop={(e) => handleDrop(e, 'discard')}
@@ -2062,6 +2091,7 @@ function App() {
           </div>
         </div>
       )}
+      </Suspense>
       <LoungeMusicDock dockOpenExternal={musicDockOpenRequest} />
     </>
   );

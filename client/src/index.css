@@ -1047,6 +1047,32 @@ button,
   box-shadow: 0 0 18px rgba(16, 185, 129, 0.45);
 }
 
+.offer-active-ring {
+  border-color: #fbbf24;
+  box-shadow: 0 0 22px rgba(251, 191, 36, 0.55), inset 0 0 12px rgba(251, 191, 36, 0.2);
+  animation: offerRingPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes offerRingPulse {
+  0%, 100% {
+    box-shadow: 0 0 14px rgba(251, 191, 36, 0.42), inset 0 0 8px rgba(251, 191, 36, 0.16);
+  }
+  50% {
+    box-shadow: 0 0 26px rgba(251, 191, 36, 0.78), inset 0 0 14px rgba(251, 191, 36, 0.28);
+  }
+}
+
+.action-banner.offer-decision-banner {
+  border-color: #fbbf24;
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.92), rgba(146, 64, 14, 0.88));
+  color: #fef3c7;
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.35);
+}
+[data-theme="light"] .action-banner.offer-decision-banner {
+  background: linear-gradient(135deg, #fef3c7, #fde68a);
+  color: #78350f;
+}
+
 .empty-pile-label {
   font-size: 0.78rem;
   color: var(--text-muted);
@@ -3789,7 +3815,7 @@ button,
     height: 6px;
   }
   .loteria-layout {
-    padding: 10px 10px 76px;
+    padding: 10px 10px 84px;
   }
   .loteria-caller,
   .loteria-bots-panel,
@@ -3798,7 +3824,7 @@ button,
   }
   .loteria-claim-bar {
     margin: 2px 0 6px;
-    padding: 6px 8px;
+    padding: 6px 54px 6px 8px;
   }
   .loteria-claim-bar .btn {
     width: 100%;

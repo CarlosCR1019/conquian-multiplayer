@@ -193,6 +193,30 @@ const removeRoomPlayerSeat = (room, removedId, reasonLabel = 'Salió de la mesa.
   };
 };
 
+const pruneDisconnectedHumans = (room) => {
+  const removed = [];
+  if (!room || !room.players) return removed;
+
+  for (const [id, player] of Object.entries(room.players)) {
+    if (player.isBot || !player.disconnected) continue;
+    if (player.token && room.disconnectTimers?.[player.token]) {
+      clearTimeout(room.disconnectTimers[player.token]);
+      delete room.disconnectTimers[player.token];
+    }
+    delete room.players[id];
+    if (room.exchangeSelections) delete room.exchangeSelections[id];
+    removed.push(player);
+  }
+
+  if (removed.length > 0) {
+    const humans = Object.values(room.players).filter((p) => !p.isBot);
+    if (humans.length > 0 && (!room.hostId || !room.players[room.hostId])) {
+      room.hostId = (humans.find((p) => !p.disconnected) || humans[0]).id;
+    }
+  }
+  return removed;
+};
+
 module.exports = {
   RECONNECT_GRACE_ACTIVE_MS,
   RECONNECT_GRACE_IDLE_MS,
@@ -200,5 +224,6 @@ module.exports = {
   getReconnectGraceMs,
   migrateRoomPlayerSeat,
   completeExchangeIfReady,
-  removeRoomPlayerSeat
+  removeRoomPlayerSeat,
+  pruneDisconnectedHumans
 };

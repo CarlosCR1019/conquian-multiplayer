@@ -35,6 +35,15 @@ const getDifficultyConfig = (difficulty) => {
   return DIFFICULTY_CONFIG[difficulty] || DIFFICULTY_CONFIG.medium;
 };
 
+const shuffleCards = (cards) => {
+  const copy = [...cards];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+};
+
 const generateDeck = () => {
   const deck = [];
   for (const suit of SUITS) {
@@ -42,11 +51,7 @@ const generateDeck = () => {
       deck.push({ id: `${suit}-${value}`, suit, value });
     }
   }
-  for (let i = deck.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [deck[i], deck[j]] = [deck[j], deck[i]];
-  }
-  return deck;
+  return shuffleCards(deck);
 };
 
 const getSequenceIndex = (val) => {
@@ -476,6 +481,31 @@ const consumeOpenDiscardState = (room) => {
   room.nextDrawerId = null;
 };
 
+const recycleDiscardIntoDeck = (room, maxRecycles = 1) => {
+  if (
+    !room ||
+    (room.deck && room.deck.length > 0) ||
+    (room.deckRecycles || 0) >= maxRecycles ||
+    !Array.isArray(room.discard) ||
+    room.discard.length === 0
+  ) {
+    return { recycled: false, count: 0 };
+  }
+
+  room.deck = shuffleCards(room.discard);
+  room.discard = [];
+  room.discardOpen = false;
+  room.discardPendingQueue = [];
+  room.deckRecycles = (room.deckRecycles || 0) + 1;
+  room.emptyPasses = 0;
+
+  return {
+    recycled: true,
+    count: room.deck.length,
+    recycleNumber: room.deckRecycles
+  };
+};
+
 const resolveOfferPass = (room, actorId) => {
   const remaining = (room.discardPendingQueue || []).filter(
     (id) => id !== actorId && Boolean(room.players?.[id])
@@ -488,18 +518,22 @@ const resolveOfferPass = (room, actorId) => {
     room.hasDrawn = false;
     room.mustDiscard = false;
     room.turnNumber = (room.turnNumber || 1) + 1;
-    return { burned: false, drawGame: false, nextTurn: remaining[0] };
+    return { burned: false, drawGame: false, recycled: false, recycledCount: 0, nextTurn: remaining[0] };
   }
 
   room.discardOpen = false;
   room.discardPendingQueue = [];
 
+  let recycledRes = { recycled: false, count: 0 };
   if (!room.deck || room.deck.length === 0) {
-    room.winner = 'empate';
-    room.winReason = 'Se agotó el mazo y ningún jugador pudo bajar.';
-    room.aiThinking = false;
-    room.nextDrawerId = null;
-    return { burned: true, drawGame: true, nextTurn: null };
+    recycledRes = recycleDiscardIntoDeck(room);
+    if (!recycledRes.recycled) {
+      room.winner = 'empate';
+      room.winReason = 'Se agotó el mazo y ningún jugador pudo bajar.';
+      room.aiThinking = false;
+      room.nextDrawerId = null;
+      return { burned: true, drawGame: true, recycled: false, recycledCount: 0, nextTurn: null };
+    }
   }
 
   const drawerId = (room.nextDrawerId && room.players?.[room.nextDrawerId])
@@ -510,7 +544,13 @@ const resolveOfferPass = (room, actorId) => {
   room.hasDrawn = false;
   room.mustDiscard = false;
   room.turnNumber = (room.turnNumber || 1) + 1;
-  return { burned: true, drawGame: false, nextTurn: drawerId };
+  return {
+    burned: true,
+    drawGame: false,
+    recycled: recycledRes.recycled,
+    recycledCount: recycledRes.count,
+    nextTurn: drawerId
+  };
 };
 
 const planAITurn = (room, botId) => {
@@ -746,6 +786,7 @@ module.exports = {
   canPlayerDrawFromDeck,
   openDiscardOfferRound,
   consumeOpenDiscardState,
+  recycleDiscardIntoDeck,
   resolveOfferPass,
   planAITurn
 };

@@ -17,6 +17,7 @@ const {
   canPlayerDrawFromDeck,
   openDiscardOfferRound,
   consumeOpenDiscardState,
+  recycleDiscardIntoDeck,
   resolveOfferPass
 } = require('./gameLogic');
 const {
@@ -29,14 +30,20 @@ const {
   sanitizePartyRoom,
   cleanupPartyRoomTimers,
   migratePartyPlayerId,
+  resumePartyRoom,
   listOpenRooms,
   registerMultiGameHandlers
 } = require('./multiGameRooms');
 const {
   getReconnectGraceMs,
   migrateRoomPlayerSeat,
-  removeRoomPlayerSeat
+  removeRoomPlayerSeat,
+  pruneDisconnectedHumans
 } = require('./roomSessionHelpers');
+const {
+  loadRoomsSnapshot,
+  saveRoomsSnapshot
+} = require('./roomStore');
 
 const app = express();
 app.use(cors());
@@ -59,6 +66,17 @@ const BOT_ROSTER = {
   hard: ['Maestro Conquián', 'Maestra Valeria', 'Maestro Emiliano']
 };
 const rooms = {};
+
+let roomsSaveTimer = null;
+const scheduleRoomsSave = () => {
+  if (process.env.CONQUIAN_DISABLE_PERSISTENCE === '1') return;
+  if (roomsSaveTimer) return;
+  roomsSaveTimer = setTimeout(() => {
+    roomsSaveTimer = null;
+    saveRoomsSnapshot(rooms);
+  }, 500);
+  roomsSaveTimer.unref?.();
+};
 
 const logEvent = (event, meta = {}) => {
   const detail = Object.keys(meta).length > 0 ? ` ${JSON.stringify(meta)}` : '';
@@ -185,10 +203,12 @@ const sanitizeRoomForPlayer = (room, viewerId) => {
 const emitRoomState = (roomId) => {
   const room = rooms[roomId];
   if (!room) return;
+  room.updatedAt = Date.now();
   for (const playerId of Object.keys(room.players)) {
     if (playerId.startsWith('bot_')) continue;
     io.to(playerId).emit('roomUpdated', sanitizeRoomForPlayer(room, playerId));
   }
+  scheduleRoomsSave();
 };
 
 const SERVER_BOOT_ID = Date.now().toString(36);
@@ -201,6 +221,7 @@ const emitMissingRoom = (socket, roomId, callback) => {
 
 const broadcastRoomsList = () => {
   io.emit('roomsListUpdated', { rooms: listOpenRooms(rooms) });
+  scheduleRoomsSave();
 };
 
 const applyWinningPartition = (room, playerId, melds, popDiscard = false) => {
@@ -536,9 +557,11 @@ const runAITurn = (roomId) => {
             id: Date.now(),
             type: 'turn',
             actorId: botId,
-            text: passRes.burned
-              ? `Nadie tomó la carta (cerrada) — turno de ${nextName} para robar del Mazo`
-              : `${bot.name} pasó la carta — turno de ${nextName}`
+            text: passRes.recycled
+              ? `♻️ Se barajaron ${passRes.recycledCount} cartas del pozo al mazo — turno de ${nextName}`
+              : passRes.burned
+                ? `Nadie tomó la carta (cerrada) — turno de ${nextName} para robar del Mazo`
+                : `${bot.name} pasó la carta — turno de ${nextName}`
           };
         }
       } else {
@@ -552,9 +575,9 @@ const runAITurn = (roomId) => {
       emitRoomState(roomId);
 
       if (!room.winner && room.currentTurn && room.currentTurn.startsWith('bot_')) {
-        setTimeout(() => runAITurn(roomId), 450);
+        setTimeout(() => runAITurn(roomId), 240);
       }
-    }, 650);
+    }, 320);
     return;
   }
 
@@ -681,11 +704,17 @@ const runAITurn = (roomId) => {
 
         roomFinal.aiThinking = false;
         const playerCount = Object.keys(roomFinal.players).length;
+        let botRecycleNotice = null;
         if (!plan.meldAction && !plan.drawnCard && roomFinal.deck.length === 0) {
-          roomFinal.emptyPasses = (roomFinal.emptyPasses || 0) + 1;
-          if (roomFinal.discard.length === 0 || roomFinal.emptyPasses >= playerCount) {
-            roomFinal.winner = 'empate';
-            roomFinal.winReason = 'Se agotó el mazo y ningún jugador pudo bajar.';
+          const recycleRes = recycleDiscardIntoDeck(roomFinal);
+          if (recycleRes.recycled) {
+            botRecycleNotice = `♻️ Se barajaron ${recycleRes.count} cartas del pozo al mazo — turno del siguiente jugador`;
+          } else {
+            roomFinal.emptyPasses = (roomFinal.emptyPasses || 0) + 1;
+            if (roomFinal.discard.length === 0 || roomFinal.emptyPasses >= playerCount) {
+              roomFinal.winner = 'empate';
+              roomFinal.winReason = 'Se agotó el mazo y ningún jugador pudo bajar.';
+            }
           }
         }
 
@@ -704,9 +733,9 @@ const runAITurn = (roomId) => {
           } else {
             advanceTurn(roomFinal, botId, {
               id: Date.now(),
-              type: plan.meldAction ? 'meld' : 'turn',
+              type: botRecycleNotice ? 'recycle' : (plan.meldAction ? 'meld' : 'turn'),
               actorId: botId,
-              text: plan.meldAction ? `${roomFinal.lastAction.text} y cedió turno` : discardActionText
+              text: botRecycleNotice || (plan.meldAction ? `${roomFinal.lastAction.text} y cedió turno` : discardActionText)
             });
           }
         } else {
@@ -853,6 +882,80 @@ const runEscobaAITurn = (roomId) => {
   }, 850);
 };
 
+const scheduleDisconnectExpiry = (roomId, disconnectedId, token, graceMs) => {
+  const room = rooms[roomId];
+  if (!room) return;
+  if (!room.disconnectTimers) room.disconnectTimers = {};
+  if (room.disconnectTimers[token]) {
+    clearTimeout(room.disconnectTimers[token]);
+  }
+  const timer = setTimeout(() => {
+    const latestRoom = rooms[roomId];
+    if (!latestRoom) return;
+    const stillDisconnected = latestRoom.players[disconnectedId];
+    if (!stillDisconnected || !stillDisconnected.disconnected) return;
+
+    delete latestRoom.disconnectTimers[token];
+    const expireResult = removeRoomPlayerSeat(
+      latestRoom,
+      disconnectedId,
+      `${stillDisconnected.name} no regresó a tiempo.`
+    );
+    if (!expireResult.removed) return;
+
+    if (expireResult.shouldCloseRoom) {
+      clearRoomDisconnectTimers(latestRoom);
+      cleanupPartyRoomTimers(latestRoom);
+      delete rooms[roomId];
+      logEvent('room_expired', { roomId, reason: 'reconnect_timeout' });
+      broadcastRoomsList();
+    } else {
+      if (expireResult.matchEnded) {
+        cleanupPartyRoomTimers(latestRoom);
+      }
+      latestRoom.aiThinking = false;
+      emitRoomState(roomId);
+      broadcastRoomsList();
+
+      if ((latestRoom.isBotMatch || latestRoom.hasBots) && !latestRoom.winner && latestRoom.phase === 'playing' && latestRoom.currentTurn?.startsWith('bot_') && !latestRoom.aiThinking) {
+        if (latestRoom.gameType === 'escoba') {
+          runEscobaAITurn(roomId);
+        } else if (latestRoom.gameType === 'conquian') {
+          runAITurn(roomId);
+        }
+      }
+      if (!latestRoom.winner && ['brisca', 'domino', 'poker'].includes(latestRoom.gameType)) {
+        resumePartyRoom(roomId);
+      }
+    }
+  }, graceMs);
+  timer.unref?.();
+  room.disconnectTimers[token] = timer;
+};
+
+const restorePersistedRooms = () => {
+  if (process.env.CONQUIAN_DISABLE_PERSISTENCE === '1') return;
+  const loaded = loadRoomsSnapshot();
+  let restoredCount = 0;
+  for (const [roomId, room] of Object.entries(loaded)) {
+    room.aiThinking = false;
+    room.trickResolving = false;
+    room.disconnectTimers = room.disconnectTimers || {};
+    rooms[roomId] = room;
+    restoredCount++;
+    for (const [pid, player] of Object.entries(room.players || {})) {
+      if (pid.startsWith('bot_') || player.isBot) continue;
+      player.disconnected = true;
+      player.disconnectedAt = Date.now();
+      scheduleDisconnectExpiry(roomId, pid, player.token || pid, 180000);
+    }
+  }
+  if (restoredCount > 0) {
+    logEvent('rooms_restored', { count: restoredCount });
+  }
+};
+restorePersistedRooms();
+
 io.on('connection', (socket) => {
   socket.emit('serverInfo', { bootId: SERVER_BOOT_ID });
 
@@ -909,6 +1012,7 @@ io.on('connection', (socket) => {
       discardPendingQueue: [],
       nextDrawerId: null,
       emptyPasses: 0,
+      deckRecycles: 0,
       winner: null,
       winReason: null,
       phase: 'lobby',
@@ -1061,6 +1165,9 @@ io.on('connection', (socket) => {
         runAITurn(roomId);
       }
     }
+    if (!room.winner && ['brisca', 'domino', 'poker'].includes(room.gameType)) {
+      resumePartyRoom(roomId);
+    }
   };
 
   socket.on('joinRoom', ({ roomId, playerName, playerToken }, callback) => {
@@ -1153,12 +1260,16 @@ io.on('connection', (socket) => {
           runAITurn(roomId);
         }
       }
+      if (!room.winner && ['brisca', 'domino', 'poker'].includes(room.gameType)) {
+        resumePartyRoom(roomId);
+      }
     }
   });
 
   socket.on('dealCards', ({ roomId }) => {
     const room = rooms[roomId];
     if (!room) return emitMissingRoom(socket, roomId);
+    pruneDisconnectedHumans(room);
     if (Object.keys(room.players).length < 2) return;
 
     room.deck = generateDeck();
@@ -1173,6 +1284,7 @@ io.on('connection', (socket) => {
     room.discardPendingQueue = [];
     room.nextDrawerId = room.currentTurn;
     room.emptyPasses = 0;
+    room.deckRecycles = 0;
     room.aiThinking = false;
     room.turnNumber = 1;
     room.phase = 'exchange';
@@ -1733,9 +1845,11 @@ io.on('connection', (socket) => {
             id: Date.now(),
             type: 'turn',
             actorId: socket.id,
-            text: res.burned
-              ? `Nadie tomó la carta (cerrada) — turno de ${nextName} para robar del Mazo`
-              : `${player?.name || 'Jugador'} pasó la carta — turno de ${nextName}`
+            text: res.recycled
+              ? `♻️ Se barajaron ${res.recycledCount} cartas del pozo al mazo — turno de ${nextName}`
+              : res.burned
+                ? `Nadie tomó la carta (cerrada) — turno de ${nextName} para robar del Mazo`
+                : `${player?.name || 'Jugador'} pasó la carta — turno de ${nextName}`
           };
         }
       } else if (room.deck.length > 0) {
@@ -1744,6 +1858,21 @@ io.on('connection', (socket) => {
           error: 'Es tu turno de robar una carta del Mazo (o bajar un juego de tu mano).'
         });
       } else {
+        const recycleRes = recycleDiscardIntoDeck(room);
+        if (recycleRes.recycled) {
+          room.lastAction = {
+            id: Date.now(),
+            type: 'recycle',
+            actorId: socket.id,
+            text: `♻️ Se barajaron ${recycleRes.count} cartas del pozo al mazo — turno de ${player?.name || 'Jugador'}`
+          };
+          emitRoomState(roomId);
+          return callback?.({
+            success: true,
+            recycled: true,
+            message: 'Se barajaron las cartas del pozo al mazo. Ya puedes robar del Mazo.'
+          });
+        }
         room.winner = 'empate';
         room.winReason = 'Se agotó el mazo y ningún jugador pudo bajar.';
         logEvent('match_winner', { roomId, gameType: 'conquian', winnerId: 'empate' });
@@ -1793,6 +1922,7 @@ io.on('connection', (socket) => {
     const room = rooms[roomId];
     if (!room) return emitMissingRoom(socket, roomId);
     if (room.gameType !== 'escoba') return;
+    pruneDisconnectedHumans(room);
     if (Object.keys(room.players).length < 2) return;
 
     room.deck = generateDeck();
@@ -1914,48 +2044,7 @@ io.on('connection', (socket) => {
       emitRoomState(roomId);
       broadcastRoomsList();
 
-      if (room.disconnectTimers[token]) {
-        clearTimeout(room.disconnectTimers[token]);
-      }
-
-      const disconnectedId = socket.id;
-      room.disconnectTimers[token] = setTimeout(() => {
-        const latestRoom = rooms[roomId];
-        if (!latestRoom) return;
-        const stillDisconnected = latestRoom.players[disconnectedId];
-        if (!stillDisconnected || !stillDisconnected.disconnected) return;
-
-        delete latestRoom.disconnectTimers[token];
-        const expireResult = removeRoomPlayerSeat(
-          latestRoom,
-          disconnectedId,
-          `${stillDisconnected.name} no regresó a tiempo.`
-        );
-        if (!expireResult.removed) return;
-
-        if (expireResult.shouldCloseRoom) {
-          clearRoomDisconnectTimers(latestRoom);
-          cleanupPartyRoomTimers(latestRoom);
-          delete rooms[roomId];
-          logEvent('room_expired', { roomId, reason: 'reconnect_timeout' });
-          broadcastRoomsList();
-        } else {
-          if (expireResult.matchEnded) {
-            cleanupPartyRoomTimers(latestRoom);
-          }
-          latestRoom.aiThinking = false;
-          emitRoomState(roomId);
-          broadcastRoomsList();
-
-          if ((latestRoom.isBotMatch || latestRoom.hasBots) && !latestRoom.winner && latestRoom.phase === 'playing' && latestRoom.currentTurn?.startsWith('bot_') && !latestRoom.aiThinking) {
-            if (latestRoom.gameType === 'escoba') {
-              runEscobaAITurn(roomId);
-            } else if (latestRoom.gameType === 'conquian') {
-              runAITurn(roomId);
-            }
-          }
-        }
-      }, graceMs);
+      scheduleDisconnectExpiry(roomId, socket.id, token, graceMs);
     }
   });
 });
@@ -1964,6 +2053,27 @@ app.use((req, res) => {
   res.sendFile(path.join(__dirname, '../client/dist/index.html'));
 });
 
-server.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-});
+const flushRoomsOnExit = () => {
+  if (roomsSaveTimer) {
+    clearTimeout(roomsSaveTimer);
+    roomsSaveTimer = null;
+  }
+  saveRoomsSnapshot(rooms);
+};
+
+if (require.main === module) {
+  process.once('SIGINT', () => {
+    flushRoomsOnExit();
+    process.exit(0);
+  });
+  process.once('SIGTERM', () => {
+    flushRoomsOnExit();
+    process.exit(0);
+  });
+
+  server.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+  });
+}
+
+module.exports = { app, server, io, rooms };

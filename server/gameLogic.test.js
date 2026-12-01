@@ -17,6 +17,7 @@ const {
   canPlayerDrawFromDeck,
   openDiscardOfferRound,
   consumeOpenDiscardState,
+  recycleDiscardIntoDeck,
   resolveOfferPass,
   planAITurn
 } = require('./gameLogic');
@@ -348,4 +349,53 @@ test('planAITurn passes offer without drawing when blocked by 4P offer queue and
   assert.equal(drawPlan.usedDiscard, false);
   assert.equal(drawPlan.passOfferOnly, undefined);
   assert.equal(drawPlan.drawnCard.id, 'oros-2');
+});
+
+test('recycleDiscardIntoDeck and resolveOfferPass recycle burned discard once before empate', () => {
+  const room = {
+    phase: 'playing',
+    gameMode: 'classic',
+    winner: null,
+    currentTurn: 'p1',
+    nextDrawerId: 'p2',
+    discardOpen: true,
+    discardPendingQueue: ['p4'],
+    deckRecycles: 0,
+    deck: [],
+    discard: [c('oros', 4), c('copas', 7), c('bastos', 10)],
+    players: {
+      p1: { id: 'p1', name: 'P1', hand: [] },
+      p2: { id: 'p2', name: 'P2', hand: [] },
+      p3: { id: 'p3', name: 'P3', hand: [] },
+      p4: { id: 'p4', name: 'P4', hand: [] }
+    }
+  };
+
+  // First exhaustion recycles the 3 discard cards into deck instead of declaring empate
+  const firstPass = resolveOfferPass(room, 'p4');
+  assert.equal(firstPass.burned, true);
+  assert.equal(firstPass.drawGame, false);
+  assert.equal(firstPass.recycled, true);
+  assert.equal(firstPass.recycledCount, 3);
+  assert.equal(firstPass.nextTurn, 'p2');
+  assert.equal(room.deck.length, 3);
+  assert.equal(room.discard.length, 0);
+  assert.equal(room.deckRecycles, 1);
+  assert.equal(room.winner, null);
+
+  // Second exhaustion (deckRecycles === 1) cannot recycle again and declares empate
+  room.deck = [];
+  room.discard = [c('espadas', 5)];
+  room.discardOpen = true;
+  room.discardPendingQueue = ['p3'];
+  room.nextDrawerId = 'p4';
+
+  const secondPass = resolveOfferPass(room, 'p3');
+  assert.equal(secondPass.burned, true);
+  assert.equal(secondPass.recycled, false);
+  assert.equal(secondPass.drawGame, true);
+  assert.equal(room.winner, 'empate');
+
+  // Helper itself refuses when deck still has cards
+  assert.equal(recycleDiscardIntoDeck({ deck: [c('oros', 1)], discard: [c('oros', 2)], deckRecycles: 0 }).recycled, false);
 });
