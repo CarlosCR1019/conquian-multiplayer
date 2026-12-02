@@ -1,10 +1,18 @@
 const BRISCA_SUITS = ['oros', 'copas', 'espadas', 'bastos'];
-const { pruneDisconnectedHumans } = require('./roomSessionHelpers');
+const {
+  pruneDisconnectedHumans,
+  initRoomSeries,
+  recordSeriesRoundResult
+} = require('./roomSessionHelpers');
 
-// Shared hook so index.js can nudge a party engine after a seat leaves/expires mid-match.
-const partyResumeHooks = { resume: null };
+// Shared hooks so index.js can nudge or auto-play a party engine after a seat change or timeout.
+const partyResumeHooks = { resume: null, autoPlay: null };
 const resumePartyRoom = (roomId) => {
   if (typeof partyResumeHooks.resume === 'function') partyResumeHooks.resume(roomId);
+};
+const autoPlayPartyTimeout = (roomId) => {
+  if (typeof partyResumeHooks.autoPlay === 'function') return partyResumeHooks.autoPlay(roomId);
+  return false;
 };
 const BRISCA_VALUES = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12];
 const ENGLISH_SUITS = ['spades', 'hearts', 'diamonds', 'clubs'];
@@ -151,6 +159,26 @@ const chooseBriscaAIMoveMulti = (hand, playedEntries, trumpSuit, difficulty = 'm
     return winningCards[0];
   }
   return sortedDiscard[0];
+};
+
+const findAvailableBriscaCantos = (hand, trumpSuit, declaredSuits = []) => {
+  if (!Array.isArray(hand) || hand.length < 2) return [];
+  const declaredSet = new Set(declaredSuits || []);
+  const cantos = [];
+  for (const suit of BRISCA_SUITS) {
+    if (declaredSet.has(suit)) continue;
+    const hasHorse = hand.some((c) => c.suit === suit && c.value === 11);
+    const hasKing = hand.some((c) => c.suit === suit && c.value === 12);
+    if (hasHorse && hasKing) {
+      const points = suit === trumpSuit ? 40 : 20;
+      cantos.push({
+        suit,
+        points,
+        label: points === 40 ? `Las 40 (${suit})` : `Las 20 (${suit})`
+      });
+    }
+  }
+  return cantos;
 };
 
 /* ===========================
@@ -507,7 +535,41 @@ const cleanupPartyRoomTimers = (room) => {
     clearTimeout(room.botTimer);
     room.botTimer = null;
   }
+  if (room.turnTimer) {
+    clearTimeout(room.turnTimer);
+    room.turnTimer = null;
+  }
   room.trickResolving = false;
+};
+
+const advancePartySeriesOnRestart = (room) => {
+  if (!room) return;
+  if (!room.series) {
+    room.series = initRoomSeries('single', room.gameType);
+    return;
+  }
+  if (room.winner && room.winner !== 'empate') {
+    if (room.series.seriesWinnerId) {
+      room.series = initRoomSeries(room.series.mode, room.gameType);
+    } else if (room.series.mode !== 'single') {
+      room.series.roundNumber = (room.series.roundNumber || 1) + 1;
+      room.series.lastRecordedGameId = null;
+    }
+  }
+};
+
+const finalizePartySeriesIfNeeded = (room) => {
+  if (!room || !room.winner || room.winner === 'empate') return;
+  const res = recordSeriesRoundResult(room);
+  if (res.recorded && room.series?.mode !== 'single' && res.seriesWinnerId === room.winner) {
+    const mult = room.series.bonusMultiplier || 1.75;
+    if (!room.seriesBonusApplied) {
+      room.reward = Math.round((room.reward || 100) * mult);
+      room.seriesBonusApplied = true;
+    }
+    const champName = room.players?.[room.winner]?.name || 'Campeón';
+    room.winReason = `${room.winReason} 🏆 ¡${champName} gana la serie!`;
+  }
 };
 
 const migratePartyPlayerId = (room, oldId, newId) => {
@@ -553,10 +615,11 @@ const listOpenRooms = (rooms, gameType = null) => {
 const sanitizePartyRoom = (room, viewerId) => {
   const sanitizedPlayers = {};
   const isFinished = Boolean(room.winner);
+  const isSpectator = Boolean(!room.players?.[viewerId] && room.spectators?.[viewerId]);
   const pokerShowdownReveal = room.gameType === 'poker' && room.phase === 'showdown' && Boolean(room.handResult?.evalRevealed);
 
   for (const [pid, p] of Object.entries(room.players || {})) {
-    const isSelf = pid === viewerId;
+    const isSelf = !isSpectator && pid === viewerId;
     const base = {
       id: p.id,
       name: p.name,
@@ -597,7 +660,9 @@ const sanitizePartyRoom = (room, viewerId) => {
 
   const basePayload = {
     id: room.id,
-    viewerId,
+    viewerId: isSpectator ? null : viewerId,
+    isSpectator,
+    spectatorCount: Object.keys(room.spectators || {}).length,
     gameType: room.gameType,
     hostId: room.hostId,
     isPublic: Boolean(room.isPublic),
@@ -613,6 +678,10 @@ const sanitizePartyRoom = (room, viewerId) => {
     xpLoss: room.xpLoss || 20,
     players: sanitizedPlayers,
     currentTurn: room.currentTurn || null,
+    turnTimerSec: room.turnTimerSec || 0,
+    turnDeadline: room.turnDeadline || null,
+    series: room.series || null,
+    actionLog: Array.isArray(room.actionLog) ? room.actionLog : [],
     aiThinking: Boolean(room.aiThinking),
     winner: room.winner || null,
     winReason: room.winReason || null,
@@ -625,6 +694,15 @@ const sanitizePartyRoom = (room, viewerId) => {
     basePayload.trumpCard = room.trumpCard || null;
     basePayload.trumpSuit = room.trumpSuit || 'oros';
     basePayload.trickPlays = room.trickPlays || [];
+    basePayload.declaredCantos = room.declaredCantos || [];
+    const viewerPlayer = !isSpectator ? room.players?.[viewerId] : null;
+    basePayload.availableCantos = (viewerPlayer && room.phase === 'playing' && !room.winner)
+      ? findAvailableBriscaCantos(
+        viewerPlayer.hand,
+        room.trumpSuit,
+        (room.declaredCantos || []).map(c => c.suit)
+      )
+      : [];
   } else if (room.gameType === 'domino') {
     basePayload.chain = room.chain || [];
     basePayload.boneyardCount = (room.boneyard || []).length;
@@ -633,6 +711,8 @@ const sanitizePartyRoom = (room, viewerId) => {
   } else if (room.gameType === 'loteria') {
     basePayload.winMode = room.winMode || 'linea';
     basePayload.speedMs = room.speedMs || 4600;
+    basePayload.sharedPot = Boolean(room.sharedPot);
+    basePayload.pot = room.pot || null;
     basePayload.calledIds = room.calledIds || [];
     basePayload.currentCardId = room.calledIds && room.calledIds.length > 0
       ? room.calledIds[room.calledIds.length - 1]
@@ -747,6 +827,7 @@ const registerMultiGameHandlers = ({
             ? `${topWinners[0].name} ganó la Brisca con ${topPts} puntos.`
             : `Empate en ${topPts} puntos entre ${topWinners.map(w => w.name).join(' y ')}.`;
           latest.aiThinking = false;
+          finalizePartySeriesIfNeeded(latest);
           logEvent('match_winner', { roomId, gameType: 'brisca', winnerId: latest.winner });
           emitRoomState(roomId);
           return;
@@ -844,6 +925,7 @@ const registerMultiGameHandlers = ({
           latest.blockedTotals = Object.values(latest.players).map(p => ({
             id: p.id, name: p.name, pips: sumDominoPips(p.hand), count: p.hand.length
           })).sort((a, b) => a.pips - b.pips);
+          finalizePartySeriesIfNeeded(latest);
           logEvent('match_winner', { roomId, gameType: 'domino', winnerId: activeId });
           emitRoomState(roomId);
           return;
@@ -859,6 +941,7 @@ const registerMultiGameHandlers = ({
             ? 'Empate técnico'
             : (latest.players[blocked.winnerId]?.name || 'Ganador');
           latest.winReason = `¡Juego trancado! Gana ${wName} por menor suma de puntos.`;
+          finalizePartySeriesIfNeeded(latest);
           logEvent('match_winner', { roomId, gameType: 'domino', winnerId: latest.winner });
           emitRoomState(roomId);
           return;
@@ -919,6 +1002,7 @@ const registerMultiGameHandlers = ({
     if (survivors.length === 1) {
       room.winner = survivors[0].id;
       room.winReason = `¡${survivors[0].name} se quedó con todas las fichas de la mesa!`;
+      finalizePartySeriesIfNeeded(room);
       logEvent('match_winner', { roomId, gameType: 'poker', winnerId: room.winner });
     }
     room.lastAction = { id: Date.now(), type: 'meld', text: room.handResult.title };
@@ -1134,6 +1218,121 @@ const registerMultiGameHandlers = ({
     }
   };
 
+  const playBriscaCardMove = (roomId, actorId, cardId, isTimeout = false) => {
+    const room = rooms[roomId];
+    if (!room || room.gameType !== 'brisca' || room.phase !== 'playing' || room.winner) {
+      return { success: false, error: 'La partida no está activa.' };
+    }
+    if (room.trickResolving) {
+      return { success: false, error: 'Resolviendo baza actual...' };
+    }
+    if (room.currentTurn !== actorId) return { success: false, error: '¡Espera tu turno!' };
+    if (room.trickPlays.some(p => p.actorId === actorId)) {
+      return { success: false, error: 'Ya jugaste en esta baza.' };
+    }
+    const player = room.players[actorId];
+    const card = cardId ? player?.hand.find(c => c.id === cardId) : player?.hand?.[0];
+    if (!card) return { success: false, error: 'Carta no encontrada.' };
+
+    player.hand = player.hand.filter(c => c.id !== card.id);
+    room.trickPlays.push({ actorId, card });
+    room.lastAction = {
+      id: Date.now(),
+      type: 'play',
+      actorId,
+      text: `${isTimeout ? '⏱️ ' : ''}${player.name} jugó ${card.value} de ${card.suit}`
+    };
+
+    const pIds = Object.keys(room.players);
+    if (room.trickPlays.length < pIds.length) {
+      room.currentTurn = findNextPid(pIds, actorId, () => true);
+      emitRoomState(roomId);
+      if (room.currentTurn && room.currentTurn.startsWith('bot_')) stepBriscaServerTurn(roomId);
+    } else {
+      stepBriscaServerTurn(roomId);
+    }
+    return { success: true };
+  };
+
+  const playDominoTimeoutMove = (roomId, actorId) => {
+    const room = rooms[roomId];
+    if (!room || room.gameType !== 'domino' || room.phase !== 'playing' || room.winner || room.currentTurn !== actorId) {
+      return false;
+    }
+    const player = room.players[actorId];
+    if (!player) return false;
+
+    let candidate = (player.hand || []).find((t) => getPlayableDominoSides(t, room.chain).length > 0);
+    while (!candidate && (room.boneyard || []).length > 0) {
+      const drawn = room.boneyard.shift();
+      player.hand.push(drawn);
+      if (getPlayableDominoSides(drawn, room.chain).length > 0) candidate = drawn;
+    }
+
+    const pIds = Object.keys(room.players);
+    if (candidate) {
+      const side = getPlayableDominoSides(candidate, room.chain)[0];
+      const { nextChain } = placeDominoTile(room.chain, candidate, side);
+      room.chain = nextChain;
+      player.hand = player.hand.filter((t) => t.id !== candidate.id);
+      room.passStreak = 0;
+      room.lastAction = {
+        id: Date.now(),
+        type: 'play',
+        actorId,
+        text: `⏱️ ${player.name} colocó [${candidate.left}|${candidate.right}] por tiempo`
+      };
+      if (player.hand.length === 0) {
+        room.winner = actorId;
+        room.winReason = `¡DOMINÓ! ${player.name} colocó su última ficha.`;
+        room.blockedTotals = Object.values(room.players).map(p => ({
+          id: p.id, name: p.name, pips: sumDominoPips(p.hand), count: p.hand.length
+        })).sort((a, b) => a.pips - b.pips);
+        finalizePartySeriesIfNeeded(room);
+        logEvent('match_winner', { roomId, gameType: 'domino', winnerId: actorId });
+        emitRoomState(roomId);
+        return true;
+      }
+    } else {
+      room.passStreak = (room.passStreak || 0) + 1;
+      room.lastAction = { id: Date.now(), type: 'turn', actorId, text: `⏱️ ${player.name} pasó turno por tiempo` };
+      if (room.passStreak >= pIds.length) {
+        const blocked = resolveBlockedDomino(Object.values(room.players));
+        room.winner = blocked.winnerId;
+        room.blockedTotals = blocked.totals;
+        const wName = blocked.winnerId === 'empate' ? 'Empate técnico' : (room.players[blocked.winnerId]?.name || 'Ganador');
+        room.winReason = `¡Juego trancado! Gana ${wName} por menor suma de puntos.`;
+        finalizePartySeriesIfNeeded(room);
+        logEvent('match_winner', { roomId, gameType: 'domino', winnerId: room.winner });
+        emitRoomState(roomId);
+        return true;
+      }
+    }
+
+    room.currentTurn = findNextPid(pIds, actorId, () => true);
+    emitRoomState(roomId);
+    if (room.currentTurn && room.currentTurn.startsWith('bot_')) stepDominoServerTurn(roomId);
+    return true;
+  };
+
+  const autoPlayPartyTimeoutEngine = (roomId) => {
+    const room = rooms[roomId];
+    if (!room || room.winner || !room.currentTurn || room.currentTurn.startsWith('bot_')) return false;
+    const actorId = room.currentTurn;
+    if (room.gameType === 'brisca' && room.phase === 'playing') {
+      return playBriscaCardMove(roomId, actorId, null, true).success;
+    }
+    if (room.gameType === 'domino' && room.phase === 'playing') {
+      return playDominoTimeoutMove(roomId, actorId);
+    }
+    if (room.gameType === 'poker' && room.phase === 'betting') {
+      const actor = room.players[actorId];
+      const toCall = Math.max(0, (room.currentBet || 0) - (actor?.bet || 0));
+      return applyPokerActionOnServer(roomId, actorId, toCall === 0 ? 'check' : 'fold').success;
+    }
+    return false;
+  };
+
   const resumePartyRoomEngine = (roomId) => {
     const room = rooms[roomId];
     if (!room || room.winner || room.phase !== 'playing') {
@@ -1150,6 +1349,7 @@ const registerMultiGameHandlers = ({
     }
   };
   partyResumeHooks.resume = resumePartyRoomEngine;
+  partyResumeHooks.autoPlay = autoPlayPartyTimeoutEngine;
 
   socket.on('listRooms', ({ gameType } = {}, callback) => {
     callback?.({ success: true, rooms: listOpenRooms(rooms, gameType) });
@@ -1163,6 +1363,8 @@ const registerMultiGameHandlers = ({
     isPublic = true,
     difficulty = 'medium',
     options = {},
+    turnTimerSec = 0,
+    seriesMode = 'single',
     playerToken
   }, callback) => {
     const limits = PARTY_LIMITS[gameType];
@@ -1173,6 +1375,9 @@ const registerMultiGameHandlers = ({
     const diffCfg = getDifficultyConfig(difficulty);
     const clampedMax = Math.max(limits.min, Math.min(limits.max, Number(maxPlayers) || limits.max));
     const winModeCfg = LOTERIA_WIN_MODES.find(m => m.id === options.winMode) || LOTERIA_WIN_MODES[0];
+    const allowedTimers = [0, 15, 30, 45];
+    const cleanTimerSec = allowedTimers.includes(Number(turnTimerSec)) ? Number(turnTimerSec) : 0;
+    const cleanSeriesMode = gameType === 'loteria' || gameType === 'poker' ? 'single' : seriesMode;
     const stake = gameType === 'loteria' ? winModeCfg.stake : diffCfg.stake;
     const reward = gameType === 'loteria'
       ? Math.round(winModeCfg.reward * (1 + (clampedMax - 2) * 0.2))
@@ -1193,14 +1398,22 @@ const registerMultiGameHandlers = ({
       xpLoss: diffCfg.xpLoss,
       phase: 'lobby',
       players: {},
+      spectators: {},
       winner: null,
       winReason: null,
       lastAction: null,
+      actionLog: [],
       aiThinking: false,
       gameId: null,
       disconnectTimers: {},
+      turnTimerSec: cleanTimerSec,
+      turnDeadline: null,
+      series: initRoomSeries(cleanSeriesMode, gameType),
+      declaredCantos: [],
       winMode: options.winMode || 'linea',
       speedMs: Math.max(1800, Math.min(7500, Number(options.speedMs) || 4600)),
+      sharedPot: Boolean(options.sharedPot),
+      pot: null,
       calledIds: [],
       loteriaDeckIds: []
     };
@@ -1278,6 +1491,8 @@ const registerMultiGameHandlers = ({
     if (pIds.length < 2) return callback?.({ success: false, error: 'Necesitas al menos 2 jugadores.' });
 
     cleanupPartyRoomTimers(room);
+    advancePartySeriesOnRestart(room);
+    room.declaredCantos = [];
     room.deck = createBriscaDeckForPlayers(pIds.length);
     for (const pid of pIds) {
       room.players[pid].points = 0;
@@ -1301,34 +1516,47 @@ const registerMultiGameHandlers = ({
   });
 
   socket.on('playBriscaCard', ({ roomId, cardId }, callback) => {
+    const res = playBriscaCardMove(roomId, socket.id, cardId, false);
+    callback?.(res);
+  });
+
+  socket.on('declareBriscaCanto', ({ roomId, suit }, callback) => {
     const room = rooms[roomId];
     if (!room || room.gameType !== 'brisca' || room.phase !== 'playing' || room.winner) {
       return callback?.({ success: false, error: 'La partida no está activa.' });
     }
     if (room.trickResolving) {
-      return callback?.({ success: false, error: 'Resolviendo baza actual...' });
+      return callback?.({ success: false, error: 'Espera a que se recoja la baza actual.' });
     }
-    if (room.currentTurn !== socket.id) return callback?.({ success: false, error: '¡Espera tu turno!' });
-    if (room.trickPlays.some(p => p.actorId === socket.id)) {
-      return callback?.({ success: false, error: 'Ya jugaste en esta baza.' });
+    if (room.currentTurn !== socket.id) {
+      return callback?.({ success: false, error: 'Solo puedes cantar en tu turno.' });
     }
     const player = room.players[socket.id];
-    const card = player?.hand.find(c => c.id === cardId);
-    if (!card) return callback?.({ success: false, error: 'Carta no encontrada.' });
+    if (!player) return callback?.({ success: false, error: 'Jugador no encontrado.' });
 
-    player.hand = player.hand.filter(c => c.id !== cardId);
-    room.trickPlays.push({ actorId: socket.id, card });
-    room.lastAction = { id: Date.now(), type: 'play', actorId: socket.id, text: `${player.name} jugó ${card.value} de ${card.suit}` };
-
-    const pIds = Object.keys(room.players);
-    if (room.trickPlays.length < pIds.length) {
-      room.currentTurn = findNextPid(pIds, socket.id, () => true);
-      emitRoomState(roomId);
-      if (room.currentTurn && room.currentTurn.startsWith('bot_')) stepBriscaServerTurn(roomId);
-    } else {
-      stepBriscaServerTurn(roomId);
+    const declaredSuits = (room.declaredCantos || []).map((c) => c.suit);
+    const available = findAvailableBriscaCantos(player.hand, room.trumpSuit, declaredSuits);
+    const chosen = suit ? available.find((c) => c.suit === suit) : available[0];
+    if (!chosen) {
+      return callback?.({ success: false, error: 'No tienes Caballo + Rey disponibles para cantar en ese palo.' });
     }
-    callback?.({ success: true });
+
+    if (!Array.isArray(room.declaredCantos)) room.declaredCantos = [];
+    room.declaredCantos.push({
+      suit: chosen.suit,
+      actorId: socket.id,
+      playerName: player.name,
+      points: chosen.points
+    });
+    player.points = (player.points || 0) + chosen.points;
+    room.lastAction = {
+      id: Date.now(),
+      type: 'escoba',
+      actorId: socket.id,
+      text: `🎶 ¡${player.name} cantó ${chosen.points === 40 ? 'LAS 40' : 'LAS 20'} en ${chosen.suit.toUpperCase()} (+${chosen.points} pts)!`
+    };
+    emitRoomState(roomId);
+    callback?.({ success: true, canto: chosen });
   });
 
   /* --- DOMINÓ ONLINE --- */
@@ -1344,6 +1572,7 @@ const registerMultiGameHandlers = ({
     if (pIds.length < 2) return callback?.({ success: false, error: 'Necesitas al menos 2 jugadores.' });
 
     cleanupPartyRoomTimers(room);
+    advancePartySeriesOnRestart(room);
     const { hands, boneyard } = dealDominoGame(pIds.length);
     pIds.forEach((pid, idx) => { room.players[pid].hand = hands[idx]; });
     const { starterIdx } = findDominoStarter(hands);
@@ -1395,6 +1624,7 @@ const registerMultiGameHandlers = ({
       room.blockedTotals = Object.values(room.players).map(p => ({
         id: p.id, name: p.name, pips: sumDominoPips(p.hand), count: p.hand.length
       })).sort((a, b) => a.pips - b.pips);
+      finalizePartySeriesIfNeeded(room);
       logEvent('match_winner', { roomId, gameType: 'domino', winnerId: socket.id });
       emitRoomState(roomId);
       return callback?.({ success: true });
@@ -1440,6 +1670,7 @@ const registerMultiGameHandlers = ({
       room.blockedTotals = blocked.totals;
       const wName = blocked.winnerId === 'empate' ? 'Empate técnico' : (room.players[blocked.winnerId]?.name || 'Ganador');
       room.winReason = `¡Juego trancado! Gana ${wName} por menor suma de puntos.`;
+      finalizePartySeriesIfNeeded(room);
       logEvent('match_winner', { roomId, gameType: 'domino', winnerId: room.winner });
       emitRoomState(roomId);
       return callback?.({ success: true });
@@ -1465,7 +1696,27 @@ const registerMultiGameHandlers = ({
     callback?.({ success: true });
   });
 
-  socket.on('startLoteriaRoom', ({ roomId, winMode, speedMs }, callback) => {
+  socket.on('setLoteriaTabla', ({ roomId, tablaIds }, callback) => {
+    const room = rooms[roomId];
+    if (!room || room.gameType !== 'loteria' || room.phase !== 'lobby') {
+      return callback?.({ success: false, error: 'Solo puedes personalizar tu tabla antes de iniciar.' });
+    }
+    const p = room.players[socket.id];
+    if (!p) return callback?.({ success: false, error: 'Jugador no encontrado.' });
+    if (!Array.isArray(tablaIds) || tablaIds.length !== 16) {
+      return callback?.({ success: false, error: 'Tu tabla debe tener exactamente 16 cartas.' });
+    }
+    const cleanIds = tablaIds.map((n) => Math.floor(Number(n)));
+    if (cleanIds.some((n) => !Number.isInteger(n) || n < 1 || n > 54) || new Set(cleanIds).size !== 16) {
+      return callback?.({ success: false, error: 'Las 16 cartas deben ser válidas (1-54) y sin repetir.' });
+    }
+    p.tablaIds = cleanIds;
+    p.markedIndices = [];
+    emitRoomState(roomId);
+    callback?.({ success: true });
+  });
+
+  socket.on('startLoteriaRoom', ({ roomId, winMode, speedMs, sharedPot, customStake }, callback) => {
     const room = rooms[roomId];
     if (!room || room.gameType !== 'loteria') return callback?.({ success: false, error: 'Sala no válida.' });
     if (!room.players[socket.id]) return callback?.({ success: false, error: 'No perteneces a esta sala.' });
@@ -1478,11 +1729,20 @@ const registerMultiGameHandlers = ({
     cleanupPartyRoomTimers(room);
     if (winMode) room.winMode = winMode;
     if (speedMs) room.speedMs = Math.max(1800, Math.min(7500, Number(speedMs) || 4600));
+    if (typeof sharedPot === 'boolean') room.sharedPot = sharedPot;
 
     const winModeCfg = LOTERIA_WIN_MODES.find(m => m.id === room.winMode) || LOTERIA_WIN_MODES[0];
     const activePlayersCount = Math.max(2, Object.keys(room.players).length);
-    room.stake = winModeCfg.stake;
-    room.reward = Math.round(winModeCfg.reward * (1 + (activePlayersCount - 2) * 0.2));
+    if (room.sharedPot) {
+      const perPlayerStake = Math.max(10, Math.min(250, Number(customStake) || winModeCfg.stake));
+      room.stake = perPlayerStake;
+      room.pot = perPlayerStake * activePlayersCount;
+      room.reward = room.pot;
+    } else {
+      room.stake = winModeCfg.stake;
+      room.pot = null;
+      room.reward = Math.round(winModeCfg.reward * (1 + (activePlayersCount - 2) * 0.2));
+    }
     room.xpWin = winModeCfg.xp;
 
     const deckIds = createShuffledLoteriaDeckIds();
@@ -1663,5 +1923,7 @@ module.exports = {
   listOpenRooms,
   sanitizePartyRoom,
   resumePartyRoom,
+  autoPlayPartyTimeout,
+  findAvailableBriscaCantos,
   registerMultiGameHandlers
 };

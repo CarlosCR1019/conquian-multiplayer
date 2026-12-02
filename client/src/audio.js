@@ -6,7 +6,10 @@ const MUSIC_VOL_KEY = 'conquian_music_volume';
 export const LOUNGE_TRACKS = [
   { id: 'monte_carlo_jazz', name: 'Monte Carlo Jazz', tempo: '82 BPM', mood: 'Rhodes, contrabajo y escobillas VIP' },
   { id: 'velvet_bossa', name: 'Velvet Bossa', tempo: '94 BPM', mood: 'Bossa nova cálida de salón privado' },
-  { id: 'nocturne_piano', name: 'Nocturne VIP', tempo: '68 BPM', mood: 'Piano nocturno y atmósfera de gala' }
+  { id: 'nocturne_piano', name: 'Nocturne VIP', tempo: '68 BPM', mood: 'Piano nocturno y atmósfera de gala' },
+  { id: 'bolero_cantina', name: 'Bolero de Cantina', tempo: '76 BPM', mood: 'Requinto y armonía cálida tradicional' },
+  { id: 'habana_son', name: 'Son de Salón', tempo: '90 BPM', mood: 'Tumbao suave y clave nocturna' },
+  { id: 'midnight_waltz', name: 'Vals de Medianoche', tempo: '74 BPM', mood: 'Arpegios elegantes en compás sereno' }
 ];
 
 let audioCtx = null;
@@ -230,9 +233,136 @@ const NOCTURNE_BARS = [
   { bass: 40, arp: [52, 56, 59, 64, 60, 59, 56, 59] }
 ];
 
+const BOLERO_BARS = [
+  { bass: [45, null, null, 52, 48, null, 52, null], chord: [57, 60, 64, 69], melody: [null, 76, 75, 76, null, 72, null, 69] },
+  { bass: [50, null, null, 57, 53, null, 57, null], chord: [57, 62, 65, 69], melody: [null, 74, null, 72, 71, 69, null, null] },
+  { bass: [43, null, null, 50, 47, null, 50, null], chord: [55, 59, 62, 65], melody: [null, 71, 72, 74, null, 67, null, null] },
+  { bass: [48, null, null, 55, 52, null, 55, null], chord: [55, 60, 64, 67], melody: [72, null, null, 71, 69, null, null, null] },
+  { bass: [41, null, null, 48, 45, null, 48, null], chord: [53, 57, 60, 64], melody: [null, 72, null, 74, 72, null, 69, null] },
+  { bass: [50, null, null, 57, 53, null, 57, null], chord: [57, 60, 64, 69], melody: [null, 72, 71, 69, null, 68, null, null] },
+  { bass: [40, null, null, 47, 44, null, 47, null], chord: [56, 59, 62, 64], melody: [null, 71, 72, 74, 71, null, 68, null] },
+  { bass: [45, null, null, 52, 45, null, null, null], chord: [57, 60, 64, 67], melody: [69, null, null, 72, 76, null, null, null] }
+];
+
+const HABANA_BARS = [
+  { bass: [43, null, null, 50, null, null, 47, null], chord: [55, 59, 62, 66], melody: [74, null, 71, null, null, 74, 76, null] },
+  { bass: [48, null, null, 55, null, null, 52, null], chord: [55, 60, 64, 67], melody: [null, 76, 74, 72, null, 71, null, null] },
+  { bass: [45, null, null, 52, null, null, 48, null], chord: [57, 60, 64, 67], melody: [72, null, 71, null, null, 69, 72, null] },
+  { bass: [50, null, null, 57, null, null, 54, null], chord: [57, 62, 66, 69], melody: [null, 74, 72, 69, null, 67, null, null] },
+  { bass: [43, null, null, 50, null, null, 47, null], chord: [55, 59, 62, 67], melody: [71, null, 74, null, null, 76, 78, null] },
+  { bass: [48, null, null, 55, null, null, 52, null], chord: [57, 60, 64, 69], melody: [null, 79, 76, 74, null, 72, null, null] },
+  { bass: [50, null, null, 57, null, null, 54, null], chord: [57, 60, 66, 69], melody: [74, null, 72, null, 71, null, 69, null] },
+  { bass: [43, null, null, 50, null, null, 43, null], chord: [55, 59, 62, 66], melody: [67, null, null, 71, 74, null, null, null] }
+];
+
+const WALTZ_BARS = [
+  { bass: 45, triad: [57, 60, 64], high: 76 },
+  { bass: 41, triad: [53, 57, 60], high: 74 },
+  { bass: 43, triad: [55, 59, 62], high: 71 },
+  { bass: 48, triad: [55, 60, 64], high: 72 },
+  { bass: 50, triad: [57, 62, 65], high: 74 },
+  { bass: 45, triad: [57, 60, 64], high: 72 },
+  { bass: 40, triad: [52, 56, 59], high: 71 },
+  { bass: 45, triad: [57, 60, 64], high: 69 }
+];
+
 const scheduleTrackStep = (ctx, bus, trackId, stepIndex, time, stepDur) => {
   const barIdx = Math.floor(stepIndex / 8) % 8;
   const subStep = stepIndex % 8;
+
+  if (trackId === 'bolero_cantina') {
+    const bar = BOLERO_BARS[barIdx];
+    const bassNote = bar.bass[subStep];
+    if (bassNote) {
+      playLoungeNote(ctx, bus, midiToFreq(bassNote), time, stepDur * 2.4, {
+        type: 'triangle',
+        gain: 0.23,
+        attack: 0.018,
+        cutoff: 340
+      });
+    }
+    if (subStep === 0 || subStep === 3 || subStep === 6) {
+      playLoungeChord(ctx, bus, bar.chord, time, stepDur * 2.1, {
+        type: 'sine',
+        gain: 0.058,
+        attack: 0.02,
+        cutoff: 1500,
+        roll: 0.025
+      });
+    }
+    const mel = bar.melody[subStep];
+    if (mel) {
+      playLoungeNote(ctx, bus, midiToFreq(mel), time, stepDur * 2.4, {
+        type: 'triangle',
+        gain: 0.048,
+        attack: 0.022,
+        cutoff: 1750
+      });
+    }
+    if (subStep % 2 === 0) playBrushHit(ctx, bus, time, 0.016, 4100);
+    return;
+  }
+
+  if (trackId === 'habana_son') {
+    const bar = HABANA_BARS[barIdx];
+    const bassNote = bar.bass[subStep];
+    if (bassNote) {
+      playLoungeNote(ctx, bus, midiToFreq(bassNote), time, stepDur * 2.3, {
+        type: 'triangle',
+        gain: 0.25,
+        attack: 0.012,
+        cutoff: 330
+      });
+    }
+    if (subStep === 2 || subStep === 5 || subStep === 7) {
+      playLoungeChord(ctx, bus, bar.chord, time, stepDur * 1.4, {
+        type: 'triangle',
+        gain: 0.06,
+        attack: 0.014,
+        cutoff: 1600,
+        roll: 0.014
+      });
+    }
+    const mel = bar.melody[subStep];
+    if (mel) {
+      playLoungeNote(ctx, bus, midiToFreq(mel), time, stepDur * 2.1, {
+        type: 'sine',
+        gain: 0.052,
+        attack: 0.016,
+        cutoff: 2050
+      });
+    }
+    if ([0, 3, 6].includes(subStep)) playBrushHit(ctx, bus, time, 0.024, 5400);
+    return;
+  }
+
+  if (trackId === 'midnight_waltz') {
+    const step6 = stepIndex % 6;
+    const waltzBar = WALTZ_BARS[Math.floor(stepIndex / 6) % 8];
+    if (step6 === 0) {
+      playLoungeNote(ctx, bus, midiToFreq(waltzBar.bass), time, stepDur * 4.5, {
+        type: 'sine',
+        gain: 0.21,
+        attack: 0.04,
+        cutoff: 360
+      });
+      playLoungeNote(ctx, bus, midiToFreq(waltzBar.high), time + 0.02, stepDur * 4.2, {
+        type: 'sine',
+        gain: 0.064,
+        attack: 0.03,
+        cutoff: 1700
+      });
+    } else if (step6 === 2 || step6 === 4) {
+      playLoungeChord(ctx, bus, waltzBar.triad, time, stepDur * 1.8, {
+        type: 'sine',
+        gain: 0.054,
+        attack: 0.02,
+        cutoff: 1400,
+        roll: 0.015
+      });
+    }
+    return;
+  }
 
   if (trackId === 'velvet_bossa') {
     const bar = BOSSA_BARS[barIdx];
@@ -338,7 +468,15 @@ const scheduleTrackStep = (ctx, bus, trackId, stepIndex, time, stepDur) => {
 };
 
 const stepDurationForTrack = (trackId) => {
-  const bpm = trackId === 'velvet_bossa' ? 94 : trackId === 'nocturne_piano' ? 68 : 82;
+  const bpmMap = {
+    velvet_bossa: 94,
+    nocturne_piano: 68,
+    bolero_cantina: 76,
+    habana_son: 90,
+    midnight_waltz: 74,
+    monte_carlo_jazz: 82
+  };
+  const bpm = bpmMap[trackId] || 82;
   return 60 / bpm / 2;
 };
 
@@ -352,7 +490,7 @@ const runMusicScheduler = () => {
   while (nextStepTime < now + 0.24) {
     scheduleTrackStep(audioCtx, musicBus, musicTrackState, stepCounter, nextStepTime, stepDur);
     nextStepTime += stepDur;
-    stepCounter = (stepCounter + 1) % 64;
+    stepCounter = (stepCounter + 1) % 192;
   }
 };
 

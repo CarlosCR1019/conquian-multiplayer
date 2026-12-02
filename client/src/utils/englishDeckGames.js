@@ -829,6 +829,26 @@ export const chooseBriscaAIMoveMulti = (hand, playedEntries, trumpSuit, difficul
   return sortedDiscard[0];
 };
 
+export const findAvailableBriscaCantos = (hand, trumpSuit, declaredSuits = []) => {
+  if (!Array.isArray(hand) || hand.length < 2) return [];
+  const declaredSet = new Set(declaredSuits || []);
+  const cantos = [];
+  for (const suit of ['oros', 'copas', 'espadas', 'bastos']) {
+    if (declaredSet.has(suit)) continue;
+    const hasHorse = hand.some((c) => c.suit === suit && c.value === 11);
+    const hasKing = hand.some((c) => c.suit === suit && c.value === 12);
+    if (hasHorse && hasKing) {
+      const points = suit === trumpSuit ? 40 : 20;
+      cantos.push({
+        suit,
+        points,
+        label: points === 40 ? `Las 40 (${suit})` : `Las 20 (${suit})`
+      });
+    }
+  }
+  return cantos;
+};
+
 export const TABLE_BOT_ROSTER = ['Bot Sofía', 'Bot Mateo', 'Bot Luna', 'Bot Diego', 'Bot Valeria'];
 
 export const buildNextSeat = (existingSeats = [], { isBot = false } = {}) => {

@@ -132,6 +132,58 @@ export const TABLE_THEMES = [
 
 export const REACTION_EMOJIS = ['🔥', '😮', '👏', '😂', '😅', '👑'];
 
+export const QUICK_CHAT_PHRASES = [
+  '¡Buena jugada!',
+  '¡Conquián!',
+  '¡Corre y se va!',
+  '¡Aguas con esa!',
+  '¡Revancha!',
+  '¡Qué suerte!',
+  '¡Vamos!',
+  'GG'
+];
+
+export const CONQUIAN_VARIANTS = [
+  { id: 'classic9', handSize: 8, winTarget: 9, label: 'Clásico (9 Cartas)' },
+  { id: 'ten10', handSize: 9, winTarget: 10, label: 'Reto 10 Cartas' }
+];
+
+export const TURN_TIMER_OPTIONS = [
+  { id: 0, label: 'Sin reloj' },
+  { id: 15, label: '15s' },
+  { id: 30, label: '30s' },
+  { id: 45, label: '45s' }
+];
+
+export const SERIES_MODES = [
+  { id: 'single', label: '1 Mano' },
+  { id: 'bo3', label: 'Mejor de 3' },
+  { id: 'points100', label: 'A 100 pts' }
+];
+
+export const PROFILE_AVATARS = [
+  { id: 'crown', name: 'Corona VIP', emoji: '👑', price: 0, badge: 'Gratis', description: 'Emblema clásico de los salones dorados.' },
+  { id: 'jaguar', name: 'Jaguar Dorado', emoji: '🐆', price: 180, badge: 'México', description: 'Espíritu veloz y audaz de mesa alta.' },
+  { id: 'catrina', name: 'Catrina Gala', emoji: '💀', price: 240, badge: 'Arte', description: 'Tradición elegante de medianoche.' },
+  { id: 'mariachi', name: 'Rey Charro', emoji: '🤠', price: 300, badge: 'VIP', description: 'Presencia de cantina y serenata.' },
+  { id: 'dragon', name: 'As Imperial', emoji: '🐉', price: 420, badge: 'Élite', description: 'Distintivo reservado para leyendas del club.' }
+];
+
+export const PROFILE_FRAMES = [
+  { id: 'classic', name: 'Marco Dorado', price: 0, badge: 'Gratis', description: 'Aro limpio dorado de club privado.' },
+  { id: 'jade', name: 'Marco Jade Real', price: 220, badge: 'Esmeralda', description: 'Brillo esmeralda con reflejos de fieltro.' },
+  { id: 'ruby', name: 'Marco Rubí Imperial', price: 320, badge: 'VIP', description: 'Resplandor carmesí de salón exclusivo.' },
+  { id: 'obsidian', name: 'Obsidiana & Oro', price: 460, badge: 'Élite', description: 'Doble halo oscuro con destello áureo.' }
+];
+
+export const LOTERIA_MARKERS = [
+  { id: 'frijol', name: 'Frijol Pinto', emoji: '🫘', price: 0, badge: 'Gratis', description: 'El tradicional frijolito de toda la vida.' },
+  { id: 'ficha_oro', name: 'Ficha Dorada', emoji: '🏅', price: 160, badge: 'Casino', description: 'Ficha grabada de oro macizo.' },
+  { id: 'moneda_plata', name: 'Moneda de Plata', emoji: '🪙', price: 220, badge: 'Clásico', description: 'Reluciente moneda acuñada para tu tabla.' },
+  { id: 'corcholata', name: 'Corcholata Roja', emoji: '🔴', price: 260, badge: 'Cantina', description: 'Sello nostálgico de sobremesa mexicana.' },
+  { id: 'jade', name: 'Gema de Jade', emoji: '💎', price: 380, badge: 'Élite', description: 'Piedra tallada ceremonial verde esmeralda.' }
+];
+
 export const getDifficultyMeta = (id) => {
   return DIFFICULTIES.find(d => d.id === id) || DIFFICULTIES[1];
 };
@@ -305,18 +357,18 @@ export const findExactMeldPartition = (cards) => {
   return solve(cards);
 };
 
-export const canDeclareConquian = (ownTableCards, handCards, topDiscard = null) => {
+export const canDeclareConquian = (ownTableCards, handCards, topDiscard = null, targetCards = 9) => {
   const baseTable = Array.isArray(ownTableCards) ? ownTableCards : [];
   const baseHand = Array.isArray(handCards) ? handCards : [];
 
-  if (baseTable.length + baseHand.length >= 9) {
+  if (baseTable.length + baseHand.length >= targetCards) {
     const noDiscard = findExactMeldPartition([...baseTable, ...baseHand]);
     if (noDiscard) {
       return { valid: true, useTopDiscard: false, melds: noDiscard };
     }
   }
 
-  if (topDiscard && baseTable.length + baseHand.length + 1 >= 9) {
+  if (topDiscard && baseTable.length + baseHand.length + 1 >= targetCards) {
     const withDiscard = findExactMeldPartition([...baseTable, ...baseHand, topDiscard]);
     if (withDiscard) {
       return { valid: true, useTopDiscard: true, melds: withDiscard };
@@ -326,14 +378,14 @@ export const canDeclareConquian = (ownTableCards, handCards, topDiscard = null) 
   return { valid: false, useTopDiscard: false, melds: null };
 };
 
-export const findSuggestedMove = (ownTableCards, handCards, topDiscard, ownTableGroups = []) => {
-  const conq = canDeclareConquian(ownTableCards, handCards, topDiscard);
+export const findSuggestedMove = (ownTableCards, handCards, topDiscard, ownTableGroups = [], targetCards = 9) => {
+  const conq = canDeclareConquian(ownTableCards, handCards, topDiscard, targetCards);
   if (conq.valid) {
     return {
       type: 'conquian',
       label: conq.useTopDiscard
         ? '¡Pista: toma el Pozo y pulsa "¡CONQUIÁN!" para ganar!'
-        : '¡Pista: ya tienes 9 cartas válidas — pulsa "¡CONQUIÁN!"!'
+        : `¡Pista: ya tienes ${targetCards} cartas válidas — pulsa "¡CONQUIÁN!"!`
     };
   }
 

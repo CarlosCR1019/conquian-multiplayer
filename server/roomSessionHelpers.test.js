@@ -6,7 +6,11 @@ const {
   RECONNECT_GRACE_BOT_IDLE_MS,
   getReconnectGraceMs,
   migrateRoomPlayerSeat,
-  removeRoomPlayerSeat
+  removeRoomPlayerSeat,
+  pushRoomActionLog,
+  initRoomSeries,
+  recordSeriesRoundResult,
+  takeoverSeatWithBot
 } = require('./roomSessionHelpers');
 const { listOpenRooms } = require('./multiGameRooms');
 
@@ -205,4 +209,93 @@ test('migrateRoomPlayerSeat and removeRoomPlayerSeat keep Conquian offer queue a
   assert.deepEqual(room.discardPendingQueue, []);
   assert.equal(room.nextDrawerId, null);
   assert.equal(room.currentTurn, 'p2-new');
+});
+
+test('pushRoomActionLog trims to 8 entries and deduplicates matching actionIds', () => {
+  const room = { actionLog: [] };
+  for (let i = 1; i <= 10; i++) {
+    pushRoomActionLog(room, `Acción ${i}`, 'info', 8, `act-${i}`);
+  }
+  pushRoomActionLog(room, 'Acción 10 duplicada', 'info', 8, 'act-10');
+
+  assert.equal(room.actionLog.length, 8);
+  assert.equal(room.actionLog[0].id, 'act-3');
+  assert.equal(room.actionLog[7].id, 'act-10');
+  assert.equal(room.actionLog[7].text, 'Acción 10');
+});
+
+test('initRoomSeries, recordSeriesRoundResult, and migrateRoomPlayerSeat handle bo3 and points100 series', () => {
+  const bo3Room = {
+    gameType: 'conquian',
+    gameId: 'g1',
+    winner: 'p1',
+    series: initRoomSeries('bo3', 'conquian'),
+    players: {
+      p1: { id: 'p1', name: 'Carlos', isBot: false },
+      p2: { id: 'p2', name: 'Ana', isBot: false }
+    }
+  };
+
+  assert.equal(bo3Room.series.mode, 'bo3');
+  assert.equal(bo3Room.series.targetWins, 2);
+
+  const r1 = recordSeriesRoundResult(bo3Room);
+  assert.equal(r1.recorded, true);
+  assert.equal(r1.seriesWinnerId, null);
+  // Idempotent on same gameId
+  assert.equal(recordSeriesRoundResult(bo3Room).recorded, false);
+
+  // Migrate winner seat before 2nd round
+  migrateRoomPlayerSeat(bo3Room, 'p1', 'p1-rejoined');
+  assert.equal(bo3Room.series.scores['p1'], undefined);
+  assert.equal(bo3Room.series.scores['p1-rejoined'].wins, 1);
+
+  bo3Room.gameId = 'g2';
+  bo3Room.winner = 'p1-rejoined';
+  const r2 = recordSeriesRoundResult(bo3Room);
+  assert.equal(r2.recorded, true);
+  assert.equal(r2.seriesWinnerId, 'p1-rejoined');
+
+  const ptsRoom = {
+    gameType: 'brisca',
+    gameId: 'b1',
+    winner: 'p1',
+    series: initRoomSeries('points100', 'brisca'),
+    players: {
+      p1: { id: 'p1', name: 'Carlos', isBot: false, points: 70 },
+      p2: { id: 'p2', name: 'Ana', isBot: false, points: 50 }
+    }
+  };
+  assert.equal(recordSeriesRoundResult(ptsRoom).seriesWinnerId, null);
+  ptsRoom.gameId = 'b2';
+  ptsRoom.players.p1.points = 40;
+  ptsRoom.players.p2.points = 80;
+  ptsRoom.winner = 'p2';
+  const rPts = recordSeriesRoundResult(ptsRoom);
+  assert.equal(rPts.seriesWinnerId, 'p2');
+});
+
+test('takeoverSeatWithBot replaces an active 3P human seat with a bot while preserving turn/ownership', () => {
+  const room = {
+    id: 'TK1',
+    phase: 'playing',
+    hostId: 'p1',
+    currentTurn: 'p1',
+    table: [{ ownerId: 'p1', cards: [{ id: 'oros-1' }] }],
+    players: {
+      p1: { id: 'p1', name: 'Carlos', isBot: false, disconnected: false },
+      p2: { id: 'p2', name: 'Ana', isBot: false, disconnected: false },
+      p3: { id: 'p3', name: 'Beto', isBot: false, disconnected: false }
+    }
+  };
+
+  const tk = takeoverSeatWithBot(room, 'p1');
+  assert.equal(tk.takenOver, true);
+  assert.ok(tk.botId.startsWith('bot_takeover_'));
+  assert.equal(room.hasBots, true);
+  assert.equal(room.hostId, 'p2');
+  assert.equal(room.currentTurn, tk.botId);
+  assert.equal(room.table[0].ownerId, tk.botId);
+  assert.equal(room.players[tk.botId].isBot, true);
+  assert.deepEqual(Object.keys(room.players), [tk.botId, 'p2', 'p3']);
 });

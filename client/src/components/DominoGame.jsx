@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { playSfx } from '../audio';
 import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
+import { TableSocialBar } from './TableSocialBar';
 import { VictoryConfetti } from './TableFx';
 import { DIFFICULTIES } from '../utils/gameHelpers';
 import {
@@ -149,12 +150,12 @@ export const DominoGame = ({
   };
 
   /* --- ONLINE ROOM HANDLERS --- */
-  const handleCreateOnlineRoom = ({ maxPlayers = 4, isPublic = true } = {}) => {
+  const handleCreateOnlineRoom = ({ maxPlayers = 4, isPublic = true, turnTimerSec = 0, seriesMode = 'single' } = {}) => {
     if (!socket) return;
     const roomId = 'DM-' + Math.random().toString(36).substring(2, 6).toUpperCase();
     socket.emit(
       'createPartyRoom',
-      { gameType: 'domino', roomId, playerName, maxPlayers, isPublic, difficulty, playerToken },
+      { gameType: 'domino', roomId, playerName, maxPlayers, isPublic, difficulty, turnTimerSec, seriesMode, playerToken },
       (res) => {
         if (res?.success) {
           localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: false }));
@@ -391,7 +392,7 @@ export const DominoGame = ({
 
   const activeChain = isOnline ? (onlineRoom.chain || []) : chain;
   const isMyTurn = isOnline
-    ? (onlineRoom.phase === 'playing' && !onlineRoom.winner && onlineRoom.currentTurn === myId)
+    ? (!onlineRoom.isSpectator && onlineRoom.phase === 'playing' && !onlineRoom.winner && onlineRoom.currentTurn === myId)
     : (phase === 'playing' && turnIdx === 0);
 
   const handleTileClick = (tile) => {
@@ -497,7 +498,7 @@ export const DominoGame = ({
     </AnimatePresence>
   );
 
-  if (isOnline && onlineRoom.phase === 'lobby') {
+  if (isOnline && !onlineRoom.isSpectator && onlineRoom.phase === 'lobby') {
     return (
       <div className="app-container casino-hub-shell" data-theme={theme} data-table={equippedTable}>
         <OnlineWaitingRoom
@@ -612,6 +613,9 @@ export const DominoGame = ({
                   onJoinOnlineRoom={handleJoinOnlineRoom}
                   roomInput={roomInput}
                   onChangeRoomInput={onChangeRoomInput}
+                  allowTurnTimer={true}
+                  allowSeries={true}
+                  allowPoints100={true}
                 />
               </div>
             )}
@@ -625,7 +629,7 @@ export const DominoGame = ({
   const selfSeat = isOnline
     ? (onlineRoom.players?.[myId] || { id: myId, name: playerName, hand: [] })
     : (seats[0] || { id: 'player', name: playerName, hand: [] });
-  const oppSeats = isOnline ? displaySeats.filter(s => s.id !== myId) : seats.slice(1);
+  const oppSeats = isOnline ? (onlineRoom.isSpectator ? displaySeats : displaySeats.filter(s => s.id !== myId)) : seats.slice(1);
   const displayBoneyardCount = isOnline ? (onlineRoom.boneyardCount ?? 0) : boneyard.length;
   const { leftEnd, rightEnd } = getChainEnds(activeChain);
   const humanHasMove = (selfSeat.hand || []).some(t => getPlayableDominoSides(t, activeChain).length > 0);
@@ -696,6 +700,8 @@ export const DominoGame = ({
           </div>
         </header>
 
+        {isOnline && <TableSocialBar socket={socket} room={onlineRoom} />}
+
         <div className="action-banner-slot">
           <div className="action-banner">
             {isOnline ? (onlineRoom.lastAction?.text || (isMyTurn ? 'Tu turno — Toca una ficha resaltada' : 'Esperando jugada...')) : statusText}
@@ -744,9 +750,11 @@ export const DominoGame = ({
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '18px' }}>
                   {isOnline ? (
                     <>
-                      <button className="btn btn-gold" onClick={() => socket.emit('startDominoRoom', { roomId: onlineRoom.id })}>
-                        <RotateCcw size={16} /> Revancha
-                      </button>
+                      {!onlineRoom.isSpectator && (
+                        <button className="btn btn-gold" onClick={() => socket.emit('startDominoRoom', { roomId: onlineRoom.id })}>
+                          <RotateCcw size={16} /> Revancha
+                        </button>
+                      )}
                       <button className="btn btn-ghost" onClick={onLeaveRoom}>Salir de Sala</button>
                     </>
                   ) : (
@@ -847,6 +855,14 @@ export const DominoGame = ({
         )}
 
         {/* PLAYER HAND */}
+        {isOnline && onlineRoom.isSpectator ? (
+          <section className="player-area glass">
+            <div className="player-area-header">
+              <h3 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--gold)' }}>👁️ Modo Espectador</h3>
+              <span className="count-chip">Siguiendo la partida en vivo</span>
+            </div>
+          </section>
+        ) : (
         <section className={`player-area glass ${isMyTurn ? 'my-turn-glow' : ''}`}>
           <div className="player-area-header">
             <h3 style={{ margin: 0, fontSize: '1.05rem' }}>
@@ -870,6 +886,7 @@ export const DominoGame = ({
             })}
           </div>
         </section>
+        )}
       </div>
     </div>
   );

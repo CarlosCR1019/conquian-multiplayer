@@ -165,11 +165,17 @@ const CONFETTI_PIECES = Array.from({ length: 28 }, (_, idx) => ({
 export const GameOverModal = ({ room, myId, xpBefore, xpAfter, onPlayAgain, onBackToLobby }) => {
   if (!room?.winner) return null;
 
-  const isWinner = room.winner === myId;
+  const isSpectator = Boolean(room.isSpectator);
+  const isWinner = !isSpectator && room.winner === myId;
   const isDraw = room.winner === 'empate';
   const prevProgress = getPlayerProgress(xpBefore);
   const nextProgress = getPlayerProgress(xpAfter);
-  const leveledUp = nextProgress.level > prevProgress.level;
+  const leveledUp = !isSpectator && nextProgress.level > prevProgress.level;
+  const series = room.series;
+  const showSeries = Boolean(series && series.mode && series.mode !== 'single');
+  const seriesStandings = showSeries
+    ? Object.values(series.scores || {}).sort((a, b) => (b.points || 0) - (a.points || 0) || (b.wins || 0) - (a.wins || 0))
+    : [];
 
   const coinDelta = isWinner ? `+${room.reward || 100}` : isDraw ? `+${room.stake || 50} (Reembolso)` : `-${room.stake || 50}`;
   const xpDelta = isWinner ? `+${room.xpWin || 70}` : `+${room.xpLoss || 20}`;
@@ -203,35 +209,54 @@ export const GameOverModal = ({ room, myId, xpBefore, xpAfter, onPlayAgain, onBa
         transition={{ type: 'spring', stiffness: 280, damping: 20 }}
       >
         <div className="gameover-badge">
-          {isWinner ? <Trophy size={44} color="#fbbf24" /> : isDraw ? <Award size={44} color="#eab308" /> : <Sparkles size={40} color="#ef4444" />}
+          {isWinner ? <Trophy size={44} color="#fbbf24" /> : (isDraw || isSpectator) ? <Award size={44} color="#eab308" /> : <Sparkles size={40} color="#ef4444" />}
         </div>
 
         <h1
           style={{
-            fontSize: '2.7rem',
+            fontSize: '2.5rem',
             margin: '8px 0 6px',
-            color: isWinner ? '#10b981' : isDraw ? '#eab308' : '#ef4444'
+            color: isWinner ? '#10b981' : (isDraw || isSpectator) ? '#eab308' : '#ef4444'
           }}
         >
-          {isWinner ? '¡GANASTE!' : isDraw ? 'EMPATE' : 'DERROTA'}
+          {isSpectator ? 'FIN DE RONDA' : isWinner ? '¡GANASTE!' : isDraw ? 'EMPATE' : 'DERROTA'}
         </h1>
 
-        <p style={{ color: 'var(--text-muted)', marginBottom: '20px', fontSize: '1.05rem' }}>
-          {room.winReason || (isWinner ? '¡Has formado 9 cartas en mesa!' : 'El oponente completó sus 9 cartas.')}
+        <p style={{ color: 'var(--text-muted)', marginBottom: '16px', fontSize: '1.02rem' }}>
+          {room.winReason || (isWinner ? '¡Has ganado la mesa!' : 'Ronda finalizada.')}
         </p>
 
-        <div className="gameover-rewards">
-          <div className="reward-box">
-            <span className="reward-label">Monedas</span>
-            <strong style={{ color: isWinner ? '#fbbf24' : isDraw ? '#eab308' : '#f87171' }}>
-              🪙 {coinDelta}
-            </strong>
+        {showSeries && seriesStandings.length > 0 && (
+          <div className="standings-list" style={{ marginBottom: '14px' }}>
+            {seriesStandings.map((s) => (
+              <div key={s.id} className={`standing-row ${s.id === myId ? 'me' : ''}`}>
+                <span>
+                  {series.seriesWinnerId === s.id ? '🏆 ' : ''}{s.isBot ? '🤖 ' : '👤 '}{s.name}
+                </span>
+                <strong>
+                  {series.mode === 'points100'
+                    ? `${s.points || 0}/100 pts (${s.wins || 0}G)`
+                    : `${s.wins || 0}/${series.targetWins || 2} rondas`}
+                </strong>
+              </div>
+            ))}
           </div>
-          <div className="reward-box">
-            <span className="reward-label">Experiencia</span>
-            <strong style={{ color: '#60a5fa' }}>✨ {xpDelta} XP</strong>
+        )}
+
+        {!isSpectator && (
+          <div className="gameover-rewards">
+            <div className="reward-box">
+              <span className="reward-label">Monedas</span>
+              <strong style={{ color: isWinner ? '#fbbf24' : isDraw ? '#eab308' : '#f87171' }}>
+                🪙 {coinDelta}
+              </strong>
+            </div>
+            <div className="reward-box">
+              <span className="reward-label">Experiencia</span>
+              <strong style={{ color: '#60a5fa' }}>✨ {xpDelta} XP</strong>
+            </div>
           </div>
-        </div>
+        )}
 
         {leveledUp && (
           <motion.div
@@ -244,9 +269,11 @@ export const GameOverModal = ({ room, myId, xpBefore, xpAfter, onPlayAgain, onBa
         )}
 
         <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '22px', flexWrap: 'wrap' }}>
-          <button className="btn btn-gold" onClick={onPlayAgain} style={{ fontSize: '1.05rem', padding: '12px 28px' }}>
-            Jugar de Nuevo
-          </button>
+          {!isSpectator && (
+            <button className="btn btn-gold" onClick={onPlayAgain} style={{ fontSize: '1.05rem', padding: '12px 28px' }}>
+              {showSeries && !series.seriesWinnerId ? 'Siguiente Ronda' : 'Jugar de Nuevo'}
+            </button>
+          )}
           <button className="btn btn-ghost" onClick={onBackToLobby}>
             Volver al Lobby
           </button>

@@ -2,16 +2,20 @@ import { useState, useEffect } from 'react';
 import {
   Bot,
   Check,
+  Clock,
   Copy,
   Globe,
+  Link2,
   Lock,
   LogIn,
   LogOut,
   Plus,
   RefreshCw,
   Swords,
+  Trophy,
   Users
 } from 'lucide-react';
+import { SERIES_MODES, TURN_TIMER_OPTIONS } from '../utils/gameHelpers';
 
 const GAME_LABELS = {
   conquian: '👑 Conquián',
@@ -31,7 +35,10 @@ export const OnlineRoomsPanel = ({
   onJoinOnlineRoom,
   roomInput = '',
   onChangeRoomInput,
-  showCreateControls = true
+  showCreateControls = true,
+  allowTurnTimer = true,
+  allowSeries = false,
+  allowPoints100 = false
 }) => {
   const [maxPlayers, setMaxPlayers] = useState(
     maxPlayersOptions.includes(defaultMaxPlayers)
@@ -39,8 +46,12 @@ export const OnlineRoomsPanel = ({
       : maxPlayersOptions[maxPlayersOptions.length - 1]
   );
   const [isPublic, setIsPublic] = useState(true);
+  const [turnTimerSec, setTurnTimerSec] = useState(0);
+  const [seriesMode, setSeriesMode] = useState('single');
   const [openRooms, setOpenRooms] = useState([]);
   const [loading, setLoading] = useState(false);
+
+  const visibleSeriesModes = SERIES_MODES.filter((m) => allowPoints100 || m.id !== 'points100');
 
   const fetchRooms = () => {
     if (!socket) return;
@@ -98,10 +109,45 @@ export const OnlineRoomsPanel = ({
           <button
             type="button"
             className="btn"
-            onClick={() => onCreateOnlineRoom?.({ maxPlayers, isPublic })}
+            onClick={() => onCreateOnlineRoom?.({ maxPlayers, isPublic, turnTimerSec, seriesMode })}
           >
             <Plus size={17} /> Crear Sala ({maxPlayers}P)
           </button>
+        </div>
+      )}
+
+      {showCreateControls && (allowTurnTimer || allowSeries) && (
+        <div className="online-extra-options">
+          {allowTurnTimer && (
+            <div className="online-opt-group">
+              <span className="opt-mini-label"><Clock size={12} /> Reloj:</span>
+              {TURN_TIMER_OPTIONS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className={`bot-count-pill mini ${turnTimerSec === t.id ? 'active' : ''}`}
+                  onClick={() => setTurnTimerSec(t.id)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {allowSeries && (
+            <div className="online-opt-group">
+              <span className="opt-mini-label"><Trophy size={12} /> Serie:</span>
+              {visibleSeriesModes.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`bot-count-pill mini ${seriesMode === m.id ? 'active' : ''}`}
+                  onClick={() => setSeriesMode(m.id)}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -205,11 +251,39 @@ export const OnlineWaitingRoom = ({
               Comparte este código con tus amigos o rellena lugares vacíos con Bots
             </p>
           </div>
-          <button type="button" className="room-code-pill big-code-pill" onClick={onCopyCode}>
-            <span>Código: <strong>{room.id}</strong></span>
-            {copiedCode ? <Check size={16} color="#10b981" /> : <Copy size={16} />}
-          </button>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <button type="button" className="room-code-pill big-code-pill" onClick={onCopyCode}>
+              <span>Código: <strong>{room.id}</strong></span>
+              {copiedCode ? <Check size={16} color="#10b981" /> : <Copy size={16} />}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ padding: '8px 12px', fontSize: '0.84rem' }}
+              onClick={() => {
+                const url = `${window.location.origin}${window.location.pathname}?room=${room.id}`;
+                navigator.clipboard?.writeText(url).catch(() => {});
+                onCopyCode?.(url);
+              }}
+              title="Copiar enlace de invitación directo"
+            >
+              <Link2 size={15} /> Copiar Enlace
+            </button>
+          </div>
         </div>
+
+        {(room.turnTimerSec > 0 || (room.series?.mode && room.series.mode !== 'single')) && (
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+            {room.turnTimerSec > 0 && (
+              <span className="count-chip"><Clock size={12} /> Reloj {room.turnTimerSec}s por turno</span>
+            )}
+            {room.series?.mode && room.series.mode !== 'single' && (
+              <span className="count-chip score-chip">
+                <Trophy size={12} /> {room.series.mode === 'points100' ? 'Serie a 100 pts' : 'Serie Mejor de 3'}
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="waiting-seats-grid">
           {playersList.map((p) => (

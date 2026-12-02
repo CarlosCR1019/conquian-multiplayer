@@ -14,11 +14,12 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  Target,
   Trophy,
   Volume2,
   VolumeX
 } from 'lucide-react';
-import { getPlayerProgress } from '../utils/gameHelpers';
+import { PROFILE_AVATARS, getPlayerProgress } from '../utils/gameHelpers';
 import { OnlineRoomsPanel } from './OnlineRoomsPanel';
 
 const SPANISH_GAMES = [
@@ -169,7 +170,12 @@ export const GameHub = ({
   onOpenGuidesCenter,
   onOpenShop,
   onOpenMusic,
-  equippedTable = 'emerald'
+  onOpenChallenges,
+  onOpenLeaderboard,
+  unclaimedChallenges = 0,
+  equippedTable = 'emerald',
+  equippedAvatar = 'crown',
+  equippedFrame = 'classic'
 }) => {
   const [tempName, setTempName] = useState(playerName || '');
   const [editingName, setEditingName] = useState(false);
@@ -177,6 +183,7 @@ export const GameHub = ({
   const [showOpenRooms, setShowOpenRooms] = useState(false);
 
   const progress = getPlayerProgress(xp);
+  const avatarEmoji = PROFILE_AVATARS.find((a) => a.id === equippedAvatar)?.emoji || '👑';
 
   const handleConfirmName = () => {
     const trimmed = tempName.trim();
@@ -293,6 +300,30 @@ export const GameHub = ({
             </div>
 
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              {onOpenChallenges && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={onOpenChallenges}
+                  title="Retos Diarios y Rachas"
+                  style={{ position: 'relative' }}
+                >
+                  <Target size={18} color="#f59e0b" />
+                  <span className="hide-xs">Retos</span>
+                  {unclaimedChallenges > 0 && <span className="nav-alert-dot">{unclaimedChallenges}</span>}
+                </button>
+              )}
+              {onOpenLeaderboard && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={onOpenLeaderboard}
+                  title="Tabla de Líderes y Respaldo con PIN"
+                >
+                  <Trophy size={18} color="#fbbf24" />
+                  <span className="hide-xs">Ranking</span>
+                </button>
+              )}
               <button
                 type="button"
                 className={`icon-btn ${showOpenRooms ? 'active-chip' : ''}`}
@@ -364,7 +395,7 @@ export const GameHub = ({
           {/* Unified Player Profile */}
           <div className="profile-strip">
             <div className="profile-identity">
-              <div className="avatar-badge">{playerName.charAt(0).toUpperCase()}</div>
+              <div className={`avatar-badge frame-${equippedFrame}`} title={playerName}>{avatarEmoji}</div>
               <div style={{ textAlign: 'left', flex: 1 }}>
                 {editingName ? (
                   <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
@@ -432,6 +463,12 @@ export const GameHub = ({
                 <div className="stat-pill" style={{ color: '#f59e0b' }} title="Racha de victorias">
                   <Flame size={15} />
                   <strong>{stats.streak}</strong>
+                </div>
+              )}
+              {(stats.bestStreak || 0) > 0 && (
+                <div className="stat-pill" style={{ color: '#a78bfa' }} title="Mejor racha histórica">
+                  <span>🏅</span>
+                  <strong>{stats.bestStreak}</strong>
                 </div>
               )}
             </div>

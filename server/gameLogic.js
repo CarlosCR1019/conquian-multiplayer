@@ -244,18 +244,18 @@ const findExactMeldPartition = (cards) => {
   return solve(cards);
 };
 
-const canDeclareConquian = (ownTableCards, handCards, topDiscard = null) => {
+const canDeclareConquian = (ownTableCards, handCards, topDiscard = null, targetCards = 9) => {
   const baseTable = Array.isArray(ownTableCards) ? ownTableCards : [];
   const baseHand = Array.isArray(handCards) ? handCards : [];
 
-  if (baseTable.length + baseHand.length >= 9) {
+  if (baseTable.length + baseHand.length >= targetCards) {
     const meldsNoDiscard = findExactMeldPartition([...baseTable, ...baseHand]);
     if (meldsNoDiscard) {
       return { valid: true, useTopDiscard: false, melds: meldsNoDiscard };
     }
   }
 
-  if (topDiscard && baseTable.length + baseHand.length + 1 >= 9) {
+  if (topDiscard && baseTable.length + baseHand.length + 1 >= targetCards) {
     const meldsWithDiscard = findExactMeldPartition([...baseTable, ...baseHand, topDiscard]);
     if (meldsWithDiscard) {
       return { valid: true, useTopDiscard: true, melds: meldsWithDiscard };
@@ -263,6 +263,15 @@ const canDeclareConquian = (ownTableCards, handCards, topDiscard = null) => {
   }
 
   return { valid: false, useTopDiscard: false, melds: null };
+};
+
+const CONQUIAN_VARIANTS = {
+  classic9: { id: 'classic9', handSize: 8, winTarget: 9, label: 'Clásico (9)' },
+  ten10: { id: 'ten10', handSize: 9, winTarget: 10, label: '10 Cartas' }
+};
+
+const getConquianVariantConfig = (variant) => {
+  return CONQUIAN_VARIANTS[variant] || CONQUIAN_VARIANTS.classic9;
 };
 
 const validateTableRemeld = (ownTableCards, handCardsToUse = [], topDiscard = null) => {
@@ -558,6 +567,7 @@ const planAITurn = (room, botId) => {
   if (!bot) return null;
 
   const difficulty = room.difficulty || 'medium';
+  const targetCards = room.winTarget || 9;
   const botHand = [...bot.hand];
   const botTableCardsList = (room.table || [])
     .filter(g => g.ownerId === botId)
@@ -570,7 +580,7 @@ const planAITurn = (room, botId) => {
 
   // 0. Check immediate Conquián win (including rearranging existing melds) on medium/hard
   if (difficulty !== 'easy') {
-    const conqNow = canDeclareConquian(botTableCardsList, botHand, topDiscard);
+    const conqNow = canDeclareConquian(botTableCardsList, botHand, topDiscard, targetCards);
     if (conqNow.valid) {
       return {
         usedDiscard: conqNow.useTopDiscard,
@@ -597,7 +607,7 @@ const planAITurn = (room, botId) => {
         const usedIds = new Set(chosenMeld.cards.map(c => c.id));
         const remainingHand = botHand.filter(c => !usedIds.has(c.id));
         const newTableTotal = botTableCards + chosenMeld.cards.length;
-        const discardCard = (newTableTotal < 9 && remainingHand.length > 0)
+        const discardCard = (newTableTotal < targetCards && remainingHand.length > 0)
           ? pickCardToDiscard(botId, room, remainingHand, difficulty)
           : null;
 
@@ -616,9 +626,9 @@ const planAITurn = (room, botId) => {
 
       if (difficulty !== 'easy') {
         const ext = findBestExtensionForCard(room, botId, topDiscard);
-        if (ext && (botHand.length > 0 || botTableCards + 1 >= 9)) {
+        if (ext && (botHand.length > 0 || botTableCards + 1 >= targetCards)) {
           const newTableTotal = botTableCards + 1;
-          const discardCard = (newTableTotal < 9 && botHand.length > 0)
+          const discardCard = (newTableTotal < targetCards && botHand.length > 0)
             ? pickCardToDiscard(botId, room, botHand, difficulty)
             : null;
           return {
@@ -657,7 +667,7 @@ const planAITurn = (room, botId) => {
     const drawnCard = room.deck[0];
 
     if (difficulty !== 'easy') {
-      const conqWithDeck = canDeclareConquian(botTableCardsList, botHand, drawnCard);
+      const conqWithDeck = canDeclareConquian(botTableCardsList, botHand, drawnCard, targetCards);
       if (conqWithDeck.valid) {
         return {
           usedDiscard: false,
@@ -681,7 +691,7 @@ const planAITurn = (room, botId) => {
       const usedIds = new Set(chosenMeld.cards.map(c => c.id));
       const remainingHand = botHand.filter(c => !usedIds.has(c.id));
       const newTableTotal = botTableCards + chosenMeld.cards.length;
-      const discardCard = (newTableTotal < 9 && remainingHand.length > 0)
+      const discardCard = (newTableTotal < targetCards && remainingHand.length > 0)
         ? pickCardToDiscard(botId, room, remainingHand, difficulty)
         : null;
 
@@ -700,9 +710,9 @@ const planAITurn = (room, botId) => {
 
     if (difficulty !== 'easy') {
       const ext = findBestExtensionForCard(room, botId, drawnCard);
-      if (ext && (botHand.length > 0 || botTableCards + 1 >= 9)) {
+      if (ext && (botHand.length > 0 || botTableCards + 1 >= targetCards)) {
         const newTableTotal = botTableCards + 1;
-        const discardCard = (newTableTotal < 9 && botHand.length > 0)
+        const discardCard = (newTableTotal < targetCards && botHand.length > 0)
           ? pickCardToDiscard(botId, room, botHand, difficulty)
           : null;
         return {
@@ -729,7 +739,7 @@ const planAITurn = (room, botId) => {
         const remainingHand = botHand.filter(c => !usedIds.has(c.id));
         const newTableTotal = botTableCards + chosenMeld.cards.length;
         // Drawn card was not used in meld, so it is discarded to the center pile
-        if (newTableTotal >= 9 || remainingHand.length >= 0) {
+        if (newTableTotal >= targetCards || remainingHand.length >= 0) {
           return {
             usedDiscard: false,
             drawnCard,
@@ -739,7 +749,7 @@ const planAITurn = (room, botId) => {
               cards: chosenMeld.cards,
               sourceCard: null
             },
-            discardCard: newTableTotal < 9 ? drawnCard : null
+            discardCard: newTableTotal < targetCards ? drawnCard : null
           };
         }
       }
@@ -765,7 +775,9 @@ module.exports = {
   SUITS,
   VALUES,
   DIFFICULTY_CONFIG,
+  CONQUIAN_VARIANTS,
   getDifficultyConfig,
+  getConquianVariantConfig,
   generateDeck,
   getSequenceIndex,
   getValueFromSequenceIndex,

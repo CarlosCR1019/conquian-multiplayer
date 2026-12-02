@@ -1,10 +1,18 @@
 {
-  "name": "Conquian Online",
-  "short_name": "Conquian",
-  "description": "Juego de Conquian multijugador con baraja española",
-  "start_url": ".",
+  "name": "Salón Clásico — Casino VIP",
+  "short_name": "Salón Clásico",
+  "description": "Conquián, Escoba del 15, Brisca, Lotería, Dominó y juegos clásicos de baraja online y vs Bots.",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#0f172a",
-  "theme_color": "#3b82f6",
-  "icons": []
+  "background_color": "#07090d",
+  "theme_color": "#07090d",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }

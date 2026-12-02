@@ -23,6 +23,7 @@ import {
 import { playSfx } from '../audio';
 import { PlayingCard } from './PlayingCard';
 import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
+import { TableSocialBar } from './TableSocialBar';
 import { VictoryConfetti } from './TableFx';
 import {
   DIFFICULTIES,
@@ -121,11 +122,11 @@ export const EscobaGame = ({
     );
   };
 
-  const createPvPRoom = ({ maxPlayers = 2, isPublic = true } = {}) => {
+  const createPvPRoom = ({ maxPlayers = 2, isPublic = true, turnTimerSec = 0, seriesMode = 'single' } = {}) => {
     const roomId = 'E' + Math.random().toString(36).substring(2, 5).toUpperCase();
     socket.emit(
       'createEscobaRoom',
-      { roomId, playerName, isBotMatch: false, maxPlayers, isPublic, difficulty, playerToken },
+      { roomId, playerName, isBotMatch: false, maxPlayers, isPublic, difficulty, turnTimerSec, seriesMode, playerToken },
       (res) => {
         if (res?.success) {
           localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: false }));
@@ -396,6 +397,8 @@ export const EscobaGame = ({
                 onJoinOnlineRoom={joinPvPRoom}
                 roomInput={roomInput}
                 onChangeRoomInput={onChangeRoomInput}
+                allowTurnTimer={true}
+                allowSeries={true}
               />
             </div>
           </motion.div>
@@ -404,7 +407,7 @@ export const EscobaGame = ({
     );
   }
 
-  if (room && !room.isBotMatch && room.phase === 'lobby') {
+  if (room && !room.isBotMatch && !room.isSpectator && room.phase === 'lobby') {
     return (
       <div className="app-container" data-theme={theme} data-table={equippedTable}>
         <OnlineWaitingRoom
@@ -493,6 +496,8 @@ export const EscobaGame = ({
           </div>
         </header>
 
+        <TableSocialBar socket={socket} room={room} />
+
         {/* FLOATING FX */}
         <div className="floating-table-fx" aria-live="polite">
           <AnimatePresence>
@@ -502,9 +507,9 @@ export const EscobaGame = ({
                 initial={{ opacity: 0, y: 20, scale: 0.7 }}
                 animate={{ opacity: 1, y: -12, scale: 1 }}
                 exit={{ opacity: 0, y: -42, scale: 0.8 }}
-                className="reaction-bubble"
+                className={`reaction-bubble ${r.isChat ? 'chat-bubble' : ''}`}
               >
-                <span className="reaction-emoji">{r.emoji}</span>
+                <span className="reaction-emoji">{r.isChat ? `💬 ${r.text}` : r.emoji}</span>
                 <span className="reaction-sender">{r.senderName}</span>
               </motion.div>
             ))}
@@ -610,7 +615,9 @@ export const EscobaGame = ({
                 </div>
 
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '18px' }}>
-                  <button className="btn btn-gold" onClick={handleDeal}>Jugar de Nuevo</button>
+                  {!room.isSpectator && (
+                    <button className="btn btn-gold" onClick={handleDeal}>Jugar de Nuevo</button>
+                  )}
                   <button className="btn btn-ghost" onClick={onLeaveRoom}>Volver al Lobby</button>
                 </div>
               </motion.div>
@@ -779,6 +786,14 @@ export const EscobaGame = ({
         )}
 
         {/* PLAYER HAND */}
+        {room.isSpectator ? (
+          <section className="player-area glass">
+            <div className="player-area-header">
+              <h3 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--gold)' }}>👁️ Modo Espectador</h3>
+              <span className="count-chip">Siguiendo la partida en vivo</span>
+            </div>
+          </section>
+        ) : (
         <section className="player-area glass">
           <div className="player-area-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -825,6 +840,7 @@ export const EscobaGame = ({
             </AnimatePresence>
           </div>
         </section>
+        )}
       </div>
     </div>
   );

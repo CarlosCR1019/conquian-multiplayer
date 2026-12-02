@@ -8,6 +8,7 @@ const path = require('node:path');
 const { io: ioc } = require('../client/node_modules/socket.io-client');
 const { server, io, rooms } = require('./index');
 const { serializeRooms, saveRoomsSnapshot, loadRoomsSnapshot } = require('./roomStore');
+const { ProfileStore } = require('./profileStore');
 
 let baseUrl = '';
 const openSockets = [];
@@ -326,4 +327,195 @@ test('E2E 2P Brisca completes trick resolution and handles null trumpCard on fin
 
   p1.emit('leaveRoom', { roomId });
   p2.emit('leaveRoom', { roomId });
+});
+
+test('ProfileStore persists scrypt PIN backup, recovery across reloads, and leaderboard sorting', () => {
+  const prevFlag = process.env.CONQUIAN_DISABLE_PERSISTENCE;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'conquian-profile-'));
+  const profilesPath = path.join(tmpDir, 'profiles.json');
+
+  try {
+    process.env.CONQUIAN_DISABLE_PERSISTENCE = '0';
+    const store = new ProfileStore(profilesPath);
+
+    const syncedA = store.syncProfile({
+      token: 'tok-carlos',
+      name: 'Carlos',
+      coins: 920,
+      xp: 450,
+      wins: 9,
+      losses: 2,
+      streak: 4,
+      bestStreak: 4,
+      equippedAvatar: 'catrina',
+      equippedFrame: 'gold'
+    });
+    assert.equal(syncedA.name, 'Carlos');
+    assert.equal(syncedA.bestStreak, 4);
+
+    store.syncProfile({
+      token: 'tok-ana',
+      name: 'Ana',
+      coins: 600,
+      xp: 200,
+      wins: 3,
+      losses: 1,
+      streak: 1,
+      bestStreak: 2
+    });
+
+    assert.equal(store.setProfilePin('tok-carlos', '12').success, false);
+    assert.equal(store.setProfilePin('tok-carlos', '4829').success, true);
+
+    assert.equal(store.recoverProfileByPin('Carlos', '0000').success, false);
+
+    // Reload from disk to prove scrypt hash + profile stats survive restarts
+    const reloaded = new ProfileStore(profilesPath);
+    const recovered = reloaded.recoverProfileByPin('carlos', '4829');
+    assert.equal(recovered.success, true);
+    assert.equal(recovered.token, 'tok-carlos');
+    assert.equal(recovered.profile.wins, 9);
+    assert.equal(recovered.profile.equippedAvatar, 'catrina');
+
+    const topWins = reloaded.getLeaderboard({ sortBy: 'wins', limit: 10 });
+    assert.equal(topWins.length, 2);
+    assert.equal(topWins[0].name, 'Carlos');
+    assert.equal(topWins[1].name, 'Ana');
+  } finally {
+    process.env.CONQUIAN_DISABLE_PERSISTENCE = prevFlag;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('E2E v20 spectator + quick chat, Brisca canto, and 3P ten10 turnTimer + bot takeover', async () => {
+  const [p1, p2, spec] = await Promise.all([connectClient(), connectClient(), connectClient()]);
+  const brRoomId = `E2E-BR20-${Date.now().toString(36).toUpperCase()}`;
+
+  const brCreate = await emitAck(p1, 'createPartyRoom', {
+    gameType: 'brisca',
+    roomId: brRoomId,
+    playerName: 'Carlos',
+    maxPlayers: 2,
+    isPublic: false,
+    playerToken: 'tok-v20-1'
+  });
+  assert.equal(brCreate.success, true);
+
+  const brJoin = await emitAck(p2, 'joinRoom', {
+    roomId: brRoomId,
+    playerName: 'Ana',
+    playerToken: 'tok-v20-2'
+  });
+  assert.equal(brJoin.success, true);
+
+  const brStart = await emitAck(p1, 'startBriscaRoom', { roomId: brRoomId });
+  assert.equal(brStart.success, true);
+
+  // Spectator joins active match via allowSpectate: true
+  const specJoin = await emitAck(spec, 'joinRoom', {
+    roomId: brRoomId,
+    playerName: 'Mira',
+    playerToken: 'tok-v20-spec',
+    allowSpectate: true
+  });
+  assert.equal(specJoin.success, true);
+  assert.equal(specJoin.spectating, true);
+  assert.equal(specJoin.room.isSpectator, true);
+  assert.equal(specJoin.room.spectatorCount, 1);
+
+  // Spectator quick chat broadcasts reaction text
+  const chatPromise = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Timed out waiting for quick chat reaction')), 3000);
+    const handler = (payload) => {
+      if (payload?.text === '¡Buena jugada!' && payload?.senderName === 'Mira') {
+        clearTimeout(timer);
+        p1.off('reaction', handler);
+        resolve(payload);
+      }
+    };
+    p1.on('reaction', handler);
+  });
+  const chatRes = await emitAck(spec, 'sendQuickChat', { roomId: brRoomId, text: '¡Buena jugada!' });
+  assert.equal(chatRes.success, true);
+  const chatEvent = await chatPromise;
+  assert.equal(chatEvent.isChat, true);
+
+  // Brisca Las 40 canto declaration on trump suit + duplicate block
+  const liveBr = rooms[brRoomId];
+  const brTurnId = liveBr.currentTurn;
+  const brTurnSock = brTurnId === p1.id ? p1 : p2;
+  const trumpSuit = liveBr.trumpSuit;
+  liveBr.players[brTurnId].hand = [
+    { id: `${trumpSuit}-11`, suit: trumpSuit, value: 11 },
+    { id: `${trumpSuit}-12`, suit: trumpSuit, value: 12 },
+    { id: `${trumpSuit}-4`, suit: trumpSuit, value: 4 }
+  ];
+  const beforePts = liveBr.players[brTurnId].points || 0;
+  const cantoRes = await emitAck(brTurnSock, 'declareBriscaCanto', { roomId: brRoomId, suit: trumpSuit });
+  assert.equal(cantoRes.success, true);
+  assert.equal(cantoRes.canto.points, 40);
+  assert.equal(rooms[brRoomId].players[brTurnId].points, beforePts + 40);
+
+  const dupCanto = await emitAck(brTurnSock, 'declareBriscaCanto', { roomId: brRoomId, suit: trumpSuit });
+  assert.equal(dupCanto.success, false);
+
+  p1.emit('leaveRoom', { roomId: brRoomId });
+  p2.emit('leaveRoom', { roomId: brRoomId });
+  spec.emit('leaveRoom', { roomId: brRoomId });
+
+  // 3P Conquián ten10 variant + server turnTimer auto-move + mid-match bot takeover
+  const [c1, c2, c3] = await Promise.all([connectClient(), connectClient(), connectClient()]);
+  const cqRoomId = `E2E-CQ20-${Date.now().toString(36).toUpperCase()}`;
+
+  const cqCreate = await emitAck(c1, 'createRoom', {
+    roomId: cqRoomId,
+    playerName: 'P1',
+    isBotMatch: false,
+    maxPlayers: 3,
+    isPublic: false,
+    conquianVariant: 'ten10',
+    turnTimerSec: 15,
+    seriesMode: 'bo3',
+    playerToken: 'tok-cq20-1'
+  });
+  assert.equal(cqCreate.success, true);
+  assert.equal(cqCreate.room.winTarget, 10);
+
+  await emitAck(c2, 'joinRoom', { roomId: cqRoomId, playerName: 'P2', playerToken: 'tok-cq20-2' });
+  await emitAck(c3, 'joinRoom', { roomId: cqRoomId, playerName: 'P3', playerToken: 'tok-cq20-3' });
+
+  // Use sub-second timer so timeout triggers fast during test
+  rooms[cqRoomId].turnTimerSec = 0.25;
+
+  const dealPromise = waitForRoomUpdate(c1, cqRoomId, (r) => r.phase === 'exchange');
+  c1.emit('dealCards', { roomId: cqRoomId });
+  const dealtRoom = await dealPromise;
+  assert.equal(dealtRoom.players[c1.id].hand.length, 9);
+  assert.equal(dealtRoom.winTarget, 10);
+
+  const timeoutPromise = waitForRoomUpdate(
+    c1,
+    cqRoomId,
+    (r) => r.phase === 'playing' && typeof r.lastAction?.text === 'string' && r.lastAction.text.includes('⏱️')
+  );
+  c1.emit('selectExchangeCard', { roomId: cqRoomId, cardId: rooms[cqRoomId].players[c1.id].hand[0].id });
+  c2.emit('selectExchangeCard', { roomId: cqRoomId, cardId: rooms[cqRoomId].players[c2.id].hand[0].id });
+  c3.emit('selectExchangeCard', { roomId: cqRoomId, cardId: rooms[cqRoomId].players[c3.id].hand[0].id });
+  const timedOutRoom = await timeoutPromise;
+  assert.ok(timedOutRoom.lastAction.text.includes('⏱️'));
+
+  // Disconnecting/leaving in active 3P triggers smart bot takeover instead of closing match
+  const takeoverPromise = waitForRoomUpdate(
+    c1,
+    cqRoomId,
+    (r) => Object.keys(r.players || {}).some((id) => id.startsWith('bot_takeover_'))
+  );
+  c2.emit('leaveRoom', { roomId: cqRoomId });
+  const afterTakeover = await takeoverPromise;
+  assert.equal(afterTakeover.phase, 'playing');
+  assert.equal(afterTakeover.winner, null);
+  assert.equal(Object.keys(afterTakeover.players).length, 3);
+
+  c1.emit('leaveRoom', { roomId: cqRoomId });
+  c3.emit('leaveRoom', { roomId: cqRoomId });
 });

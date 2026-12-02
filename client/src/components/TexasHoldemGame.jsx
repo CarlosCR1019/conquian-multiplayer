@@ -22,6 +22,7 @@ import {
 import { playSfx } from '../audio';
 import { EnglishCard } from './EnglishCard';
 import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
+import { TableSocialBar } from './TableSocialBar';
 import { VictoryConfetti, TableStamp } from './TableFx';
 import { DIFFICULTIES } from '../utils/gameHelpers';
 import {
@@ -113,12 +114,12 @@ export const TexasHoldemGame = ({
   const scaledXpWin = Math.round(selectedDiff.xpWin * (1 + (botCount - 1) * 0.25));
 
   /* --- ONLINE ROOM HANDLERS --- */
-  const handleCreateOnlineRoom = ({ maxPlayers = 6, isPublic = true } = {}) => {
+  const handleCreateOnlineRoom = ({ maxPlayers = 6, isPublic = true, turnTimerSec = 0 } = {}) => {
     if (!socket) return;
     const roomId = 'PK-' + Math.random().toString(36).substring(2, 6).toUpperCase();
     socket.emit(
       'createPartyRoom',
-      { gameType: 'poker', roomId, playerName, maxPlayers, isPublic, difficulty, playerToken },
+      { gameType: 'poker', roomId, playerName, maxPlayers, isPublic, difficulty, turnTimerSec, playerToken },
       (res) => {
         if (res?.success) {
           localStorage.setItem('conquian_active_room', JSON.stringify({ roomId, isBotMatch: false }));
@@ -507,7 +508,7 @@ export const TexasHoldemGame = ({
     </AnimatePresence>
   );
 
-  if (isOnline && onlineRoom.phase === 'lobby') {
+  if (isOnline && !onlineRoom.isSpectator && onlineRoom.phase === 'lobby') {
     return (
       <div className="app-container" data-theme={theme} data-table={equippedTable}>
         <OnlineWaitingRoom
@@ -623,6 +624,8 @@ export const TexasHoldemGame = ({
                   onJoinOnlineRoom={handleJoinOnlineRoom}
                   roomInput={roomInput}
                   onChangeRoomInput={onChangeRoomInput}
+                  allowTurnTimer={true}
+                  allowSeries={false}
                 />
               </div>
             )}
@@ -637,7 +640,7 @@ export const TexasHoldemGame = ({
   const selfSeat = isOnline
     ? (onlineRoom.players?.[myId] || { id: myId, name: playerName, hand: [], stack: 500, bet: 0, folded: false, allIn: false })
     : (seats[0] || { id: 'player', name: playerName, hand: [], stack: STARTING_STACK, bet: 0, folded: false, allIn: false });
-  const oppSeats = isOnline ? displaySeats.filter(s => s.id !== myId) : seats.slice(1);
+  const oppSeats = isOnline ? (onlineRoom.isSpectator ? displaySeats : displaySeats.filter(s => s.id !== myId)) : seats.slice(1);
   const displayCommunity = isOnline ? (onlineRoom.community || []) : community;
   const displayPot = isOnline ? (onlineRoom.pot ?? 0) : pot;
   const displayStreet = isOnline ? (onlineRoom.street || 'preflop') : street;
@@ -647,7 +650,7 @@ export const TexasHoldemGame = ({
   const myBestHand = evaluateBestPokerHand([...(selfSeat.hand || []), ...displayCommunity]);
   const toCall = Math.max(0, displayCurrentBet - (selfSeat.bet || 0));
   const isHumanTurn = isOnline
-    ? (onlineRoom.phase === 'betting' && !onlineRoom.winner && onlineRoom.currentTurn === myId && !selfSeat.folded && !selfSeat.allIn)
+    ? (!onlineRoom.isSpectator && onlineRoom.phase === 'betting' && !onlineRoom.winner && onlineRoom.currentTurn === myId && !selfSeat.folded && !selfSeat.allIn)
     : (phase === 'betting' && turnIdx === 0 && !selfSeat.folded && !selfSeat.allIn);
   const humanWonMatch = isOnline
     ? onlineRoom.winner === myId
@@ -712,6 +715,8 @@ export const TexasHoldemGame = ({
           </div>
         </header>
 
+        {isOnline && <TableSocialBar socket={socket} room={onlineRoom} />}
+
         <div className="action-banner-slot">
           <div className="action-banner">
             {isOnline ? (onlineRoom.lastAction?.text || (isHumanTurn ? 'Tu turno' : 'Esperando apuesta...')) : statusText}
@@ -734,9 +739,11 @@ export const TexasHoldemGame = ({
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
                   {isOnline ? (
                     <>
-                      <button className="btn btn-gold" onClick={() => socket.emit('startPokerRoom', { roomId: onlineRoom.id })}>
-                        <RotateCcw size={16} /> Jugar Otra
-                      </button>
+                      {!onlineRoom.isSpectator && (
+                        <button className="btn btn-gold" onClick={() => socket.emit('startPokerRoom', { roomId: onlineRoom.id })}>
+                          <RotateCcw size={16} /> Jugar Otra
+                        </button>
+                      )}
                       <button className="btn btn-ghost" onClick={onLeaveRoom}>Salir de Sala</button>
                     </>
                   ) : (
@@ -819,70 +826,81 @@ export const TexasHoldemGame = ({
             </div>
           </div>
 
-          {/* PLAYER HAND */}
-          <div className={`siete-zone glass ${isHumanTurn ? 'my-turn-glow' : ''}`} style={{ minHeight: '155px' }}>
-            <div className="siete-zone-header">
-              <span>
-                🙋 {selfSeat.name}{(isOnline ? onlineRoom.dealerId === myId : dealerIdx === 0) && <span className="dealer-puck" title="Dealer">D</span>} · Fichas: <strong>${selfSeat.stack}</strong>
-                {selfSeat.bet > 0 ? ` · En mesa: $${selfSeat.bet}` : ''}
-              </span>
-              <span className="count-chip selected-chip">Tu mano: {myBestHand.name}</span>
+          {isOnline && onlineRoom.isSpectator ? (
+            <div className="siete-zone glass">
+              <div className="siete-zone-header">
+                <span style={{ color: 'var(--gold)' }}>👁️ Modo Espectador</span>
+                <span className="count-chip">Siguiendo la mano en vivo</span>
+              </div>
             </div>
-            <div className="siete-cards-row" style={{ minHeight: '112px' }}>
-              {(selfSeat.hand || []).map((c, i) => (
-                <EnglishCard key={c.id} card={c} cardBack={equippedBack} dealIndex={i} />
-              ))}
-            </div>
-          </div>
+          ) : (
+            <>
+              {/* PLAYER HAND */}
+              <div className={`siete-zone glass ${isHumanTurn ? 'my-turn-glow' : ''}`} style={{ minHeight: '155px' }}>
+                <div className="siete-zone-header">
+                  <span>
+                    🙋 {selfSeat.name}{(isOnline ? onlineRoom.dealerId === myId : dealerIdx === 0) && <span className="dealer-puck" title="Dealer">D</span>} · Fichas: <strong>${selfSeat.stack}</strong>
+                    {selfSeat.bet > 0 ? ` · En mesa: $${selfSeat.bet}` : ''}
+                  </span>
+                  <span className="count-chip selected-chip">Tu mano: {myBestHand.name}</span>
+                </div>
+                <div className="siete-cards-row" style={{ minHeight: '112px' }}>
+                  {(selfSeat.hand || []).map((c, i) => (
+                    <EnglishCard key={c.id} card={c} cardBack={equippedBack} dealIndex={i} />
+                  ))}
+                </div>
+              </div>
 
-          {/* ACTIONS */}
-          <div className="action-bar sticky-action-bar glass" style={{ margin: 0 }}>
-            {displayPhase === 'showdown' ? (
-              isOnline ? (
-                <button className="btn btn-gold" onClick={() => socket.emit('nextPokerHand', { roomId: onlineRoom.id })}>
-                  <RotateCcw size={16} /> Siguiente Mano
-                </button>
-              ) : (
-                <button className="btn btn-gold" onClick={() => dealNewHand(seats, (dealerIdx + 1) % seats.length)}>
-                  <RotateCcw size={16} /> Siguiente Mano
-                </button>
-              )
-            ) : (
-              <>
-                <button className="btn btn-danger-soft" onClick={() => sendPokerAction('fold')} disabled={!isHumanTurn || toCall === 0}>
-                  Retirarse
-                </button>
-                <button className="btn btn-emerald" onClick={() => sendPokerAction('call')} disabled={!isHumanTurn}>
-                  {toCall > 0 ? `Igualar ($${Math.min(selfSeat.stack, toCall)})` : 'Pasar (Check)'}
-                </button>
-                <button
-                  className="btn btn-gold"
-                  onClick={() => sendPokerAction('raise', raiseAmt)}
-                  disabled={!isHumanTurn || selfSeat.stack <= toCall}
-                >
-                  Subir +${raiseAmt}
-                </button>
-                <select
-                  className="input-field"
-                  value={raiseAmt}
-                  onChange={(e) => setRaiseAmt(Number(e.target.value))}
-                  style={{ width: 'auto', padding: '8px 10px' }}
-                >
-                  <option value={20}>$20</option>
-                  <option value={40}>$40</option>
-                  <option value={80}>$80</option>
-                  <option value={150}>$150</option>
-                </select>
-                <button
-                  className="btn btn-amber"
-                  onClick={() => sendPokerAction('raise', selfSeat.stack)}
-                  disabled={!isHumanTurn || selfSeat.stack <= toCall}
-                >
-                  All-In (${selfSeat.stack})
-                </button>
-              </>
-            )}
-          </div>
+              {/* ACTIONS */}
+              <div className="action-bar sticky-action-bar glass" style={{ margin: 0 }}>
+                {displayPhase === 'showdown' ? (
+                  isOnline ? (
+                    <button className="btn btn-gold" onClick={() => socket.emit('nextPokerHand', { roomId: onlineRoom.id })}>
+                      <RotateCcw size={16} /> Siguiente Mano
+                    </button>
+                  ) : (
+                    <button className="btn btn-gold" onClick={() => dealNewHand(seats, (dealerIdx + 1) % seats.length)}>
+                      <RotateCcw size={16} /> Siguiente Mano
+                    </button>
+                  )
+                ) : (
+                  <>
+                    <button className="btn btn-danger-soft" onClick={() => sendPokerAction('fold')} disabled={!isHumanTurn || toCall === 0}>
+                      Retirarse
+                    </button>
+                    <button className="btn btn-emerald" onClick={() => sendPokerAction('call')} disabled={!isHumanTurn}>
+                      {toCall > 0 ? `Igualar ($${Math.min(selfSeat.stack, toCall)})` : 'Pasar (Check)'}
+                    </button>
+                    <button
+                      className="btn btn-gold"
+                      onClick={() => sendPokerAction('raise', raiseAmt)}
+                      disabled={!isHumanTurn || selfSeat.stack <= toCall}
+                    >
+                      Subir +${raiseAmt}
+                    </button>
+                    <select
+                      className="input-field"
+                      value={raiseAmt}
+                      onChange={(e) => setRaiseAmt(Number(e.target.value))}
+                      style={{ width: 'auto', padding: '8px 10px' }}
+                    >
+                      <option value={20}>$20</option>
+                      <option value={40}>$40</option>
+                      <option value={80}>$80</option>
+                      <option value={150}>$150</option>
+                    </select>
+                    <button
+                      className="btn btn-amber"
+                      onClick={() => sendPokerAction('raise', selfSeat.stack)}
+                      disabled={!isHumanTurn || selfSeat.stack <= toCall}
+                    >
+                      All-In (${selfSeat.stack})
+                    </button>
+                  </>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

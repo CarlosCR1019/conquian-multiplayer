@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Check, Palette, Sparkles, X } from 'lucide-react';
-import { CARD_BACKS, TABLE_THEMES } from '../utils/gameHelpers';
+import { CARD_BACKS, LOTERIA_MARKERS, PROFILE_AVATARS, PROFILE_FRAMES, TABLE_THEMES } from '../utils/gameHelpers';
 
 export const ShopModal = ({
   open,
@@ -10,6 +10,9 @@ export const ShopModal = ({
   unlockedItems,
   equippedBack,
   equippedTable,
+  equippedAvatar = 'crown',
+  equippedFrame = 'classic',
+  equippedLoteriaMarker = 'frijol',
   onPurchaseOrEquip
 }) => {
   const [tab, setTab] = useState('backs');
@@ -53,14 +56,28 @@ export const ShopModal = ({
                 className={`shop-tab ${tab === 'backs' ? 'active' : ''}`}
                 onClick={() => setTab('backs')}
               >
-                🎴 Reversos de Carta
+                🎴 Reversos
               </button>
               <button
                 type="button"
                 className={`shop-tab ${tab === 'tables' ? 'active' : ''}`}
                 onClick={() => setTab('tables')}
               >
-                🟩 Tapetes de Mesa
+                🟩 Tapetes
+              </button>
+              <button
+                type="button"
+                className={`shop-tab ${tab === 'profile' ? 'active' : ''}`}
+                onClick={() => setTab('profile')}
+              >
+                👑 Perfil
+              </button>
+              <button
+                type="button"
+                className={`shop-tab ${tab === 'loteria' ? 'active' : ''}`}
+                onClick={() => setTab('loteria')}
+              >
+                🫘 Lotería
               </button>
             </div>
 
@@ -135,6 +152,68 @@ export const ShopModal = ({
                         ) : (
                           <><Sparkles size={15} /> Desbloquear 🪙 {item.price}</>
                         )}
+                      </button>
+                    </div>
+                  );
+                })}
+
+              {tab === 'profile' && [
+                ...PROFILE_AVATARS.map((item) => ({ ...item, _kind: 'avatar' })),
+                ...PROFILE_FRAMES.map((item) => ({ ...item, _kind: 'frame' }))
+              ].map((item) => {
+                const owned = item.price === 0 || unlockedItems.includes(`${item._kind}:${item.id}`);
+                const equipped = item._kind === 'avatar' ? equippedAvatar === item.id : equippedFrame === item.id;
+                const canAfford = coins >= item.price;
+                return (
+                  <div key={`${item._kind}-${item.id}`} className={`shop-card ${equipped ? 'equipped' : ''}`}>
+                    <div className="shop-profile-preview">
+                      {item._kind === 'avatar' ? (
+                        <div className={`avatar-badge frame-${equippedFrame}`}>{item.emoji}</div>
+                      ) : (
+                        <div className={`avatar-badge frame-${item.id}`}>👑</div>
+                      )}
+                      <span className="shop-badge">{item.badge}</span>
+                    </div>
+                    <div className="shop-card-body">
+                      <strong>{item.name}</strong>
+                      <p>{item.description}</p>
+                    </div>
+                    <button
+                      type="button"
+                      className={`btn ${equipped ? 'btn-emerald' : owned ? 'btn-ghost' : 'btn-gold'}`}
+                      disabled={!owned && !canAfford}
+                      style={{ width: '100%', justifyContent: 'center', opacity: !owned && !canAfford ? 0.5 : 1 }}
+                      onClick={() => onPurchaseOrEquip(item._kind, item)}
+                    >
+                      {equipped ? <><Check size={16} /> Equipado</> : owned ? 'Equipar' : <><Sparkles size={15} /> 🪙 {item.price}</>}
+                    </button>
+                  </div>
+                );
+              })}
+
+              {tab === 'loteria' &&
+                LOTERIA_MARKERS.map((item) => {
+                  const owned = item.price === 0 || unlockedItems.includes(`marker:${item.id}`);
+                  const equipped = equippedLoteriaMarker === item.id;
+                  const canAfford = coins >= item.price;
+                  return (
+                    <div key={item.id} className={`shop-card ${equipped ? 'equipped' : ''}`}>
+                      <div className="shop-profile-preview">
+                        <span style={{ fontSize: '2.4rem' }}>{item.emoji}</span>
+                        <span className="shop-badge">{item.badge}</span>
+                      </div>
+                      <div className="shop-card-body">
+                        <strong>{item.name}</strong>
+                        <p>{item.description}</p>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn ${equipped ? 'btn-emerald' : owned ? 'btn-ghost' : 'btn-gold'}`}
+                        disabled={!owned && !canAfford}
+                        style={{ width: '100%', justifyContent: 'center', opacity: !owned && !canAfford ? 0.5 : 1 }}
+                        onClick={() => onPurchaseOrEquip('marker', item)}
+                      >
+                        {equipped ? <><Check size={16} /> Equipado</> : owned ? 'Equipar' : <><Sparkles size={15} /> 🪙 {item.price}</>}
                       </button>
                     </div>
                   );

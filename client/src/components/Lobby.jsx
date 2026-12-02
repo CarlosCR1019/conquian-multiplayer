@@ -17,7 +17,7 @@ import {
   VolumeX
 } from 'lucide-react';
 import { OnlineRoomsPanel } from './OnlineRoomsPanel';
-import { DIFFICULTIES, GAME_MODES, getPlayerProgress } from '../utils/gameHelpers';
+import { CONQUIAN_VARIANTS, DIFFICULTIES, GAME_MODES, PROFILE_AVATARS, getPlayerProgress } from '../utils/gameHelpers';
 
 export const Lobby = ({
   socket,
@@ -36,6 +36,8 @@ export const Lobby = ({
   onSelectBotCount,
   gameMode,
   onSelectGameMode,
+  conquianVariant = 'classic9',
+  onSelectConquianVariant,
   roomInput,
   onChangeRoomInput,
   onCreateBotMatch,
@@ -44,8 +46,11 @@ export const Lobby = ({
   onOpenRules,
   onOpenShop,
   onBackToHub,
-  equippedTable = 'emerald'
+  equippedTable = 'emerald',
+  equippedAvatar = 'crown',
+  equippedFrame = 'classic'
 }) => {
+  const avatarEmoji = PROFILE_AVATARS.find((a) => a.id === equippedAvatar)?.emoji || '👑';
   const [tempName, setTempName] = useState(playerName || '');
   const [editingName, setEditingName] = useState(false);
 
@@ -158,7 +163,7 @@ export const Lobby = ({
           {/* Player Profile & Level Progress */}
           <div className="profile-strip">
             <div className="profile-identity">
-              <div className="avatar-badge">{playerName.charAt(0).toUpperCase()}</div>
+              <div className={`avatar-badge frame-${equippedFrame}`} title={playerName}>{avatarEmoji}</div>
               <div style={{ textAlign: 'left', flex: 1 }}>
                 {editingName ? (
                   <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
@@ -255,6 +260,24 @@ export const Lobby = ({
                 );
               })}
             </div>
+
+            {onSelectConquianVariant && (
+              <div className="bot-count-selector" style={{ marginTop: '12px' }}>
+                <span className="bot-count-label">Modalidad de mano:</span>
+                <div className="bot-count-pills">
+                  {CONQUIAN_VARIANTS.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      className={`bot-count-pill ${conquianVariant === v.id ? 'active' : ''}`}
+                      onClick={() => onSelectConquianVariant(v.id)}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* AI Difficulty Levels */}
@@ -340,6 +363,8 @@ export const Lobby = ({
               onJoinOnlineRoom={onJoinRoom}
               roomInput={roomInput}
               onChangeRoomInput={onChangeRoomInput}
+              allowTurnTimer={true}
+              allowSeries={true}
             />
           </div>
         </motion.div>

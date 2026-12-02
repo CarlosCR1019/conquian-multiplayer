@@ -22,6 +22,7 @@ import {
 import { playSfx } from '../audio';
 import { LoteriaArtwork, LoteriaBeanStamp } from './LoteriaCardArt';
 import { OnlineRoomsPanel, OnlineWaitingRoom } from './OnlineRoomsPanel';
+import { TableSocialBar } from './TableSocialBar';
 import { VictoryConfetti } from './TableFx';
 import {
   LOTERIA_CARDS,
@@ -32,6 +33,12 @@ import {
 } from '../utils/mexicanGames';
 
 const CARD_BY_ID = Object.fromEntries(LOTERIA_CARDS.map(c => [c.id, c]));
+const LOTERIA_TABLA_PRESETS = [
+  { id: 'clasica', label: 'Clásica', ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] },
+  { id: 'fortuna', label: 'Fortuna', ids: [28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 1, 7] },
+  { id: 'fiesta', label: 'Fiesta', ids: [5, 8, 12, 14, 18, 20, 22, 24, 27, 29, 31, 35, 39, 43, 47, 51] },
+  { id: 'suerte', label: 'Suerte', ids: [3, 9, 13, 17, 19, 21, 25, 26, 33, 37, 41, 45, 49, 53, 2, 10] }
+];
 const BOT_NAMES = ['Bot Lupita', 'Bot Pancho', 'Bot Valentina', 'Bot Emiliano', 'Bot Frida'];
 const SPEED_OPTIONS = [
   { id: 'slow', label: 'Lento', ms: 5800, postSpeechPauseMs: 1400, minCardMs: 5800, maxSpeechWaitMs: 9500, speechRate: 0.94, speakVerso: true },
@@ -72,12 +79,15 @@ export const LoteriaGame = ({
   onBackToHub,
   onLeaveRoom,
   equippedTable = 'emerald',
+  equippedLoteriaMarker = 'frijol',
   addToast
 }) => {
   const [phase, setPhase] = useState('lobby'); // lobby | playing | finished (local)
   const [winMode, setWinMode] = useState('linea');
   const [botCount, setBotCount] = useState(3);
   const [speedId, setSpeedId] = useState('normal');
+  const [sharedPot, setSharedPot] = useState(false);
+  const [customStake, setCustomStake] = useState(25);
   const [voiceOn, setVoiceOn] = useState(true);
 
   const [playerTabla, setPlayerTabla] = useState(() => generateLoteriaTabla());
@@ -318,7 +328,7 @@ export const LoteriaGame = ({
         maxPlayers,
         isPublic,
         difficulty,
-        options: { winMode, speedMs: speedCfg.ms },
+        options: { winMode, speedMs: speedCfg.ms, sharedPot, customStake },
         playerToken
       },
       (res) => {
@@ -483,7 +493,7 @@ export const LoteriaGame = ({
 
   const handleToggleCell = (cellIdx, card) => {
     if (isOnline) {
-      if (onlineRoom.phase !== 'playing' || onlineRoom.winner) return;
+      if (onlineRoom.isSpectator || onlineRoom.phase !== 'playing' || onlineRoom.winner) return;
       socket.emit('toggleLoteriaMark', { roomId: onlineRoom.id, cellIndex: cellIdx }, (res) => {
         if (res?.success) playSfx('select');
         else if (res?.error) {
@@ -512,6 +522,7 @@ export const LoteriaGame = ({
 
   const handleClaimLoteria = () => {
     if (isOnline) {
+      if (onlineRoom.isSpectator) return;
       socket.emit('claimLoteriaWin', { roomId: onlineRoom.id }, (res) => {
         if (res?.success) playSfx('conquian');
         else if (res?.error) {
@@ -571,7 +582,7 @@ export const LoteriaGame = ({
     </AnimatePresence>
   );
 
-  if (isOnline && onlineRoom.phase === 'lobby') {
+  if (isOnline && !onlineRoom.isSpectator && onlineRoom.phase === 'lobby') {
     const myOnlineTabla = (onlineRoom.players?.[myId]?.tablaIds || []).map(id => CARD_BY_ID[id]).filter(Boolean);
     const isHost = myId === onlineRoom.hostId;
     return (
@@ -582,7 +593,7 @@ export const LoteriaGame = ({
           onCopyCode={copyOnlineCode}
           copiedCode={copiedCode}
           onAddBot={() => socket.emit('addBotToRoom', { roomId: onlineRoom.id, difficulty })}
-          onStartMatch={() => socket.emit('startLoteriaRoom', { roomId: onlineRoom.id, winMode, speedMs: speedCfg.ms }, (res) => {
+          onStartMatch={() => socket.emit('startLoteriaRoom', { roomId: onlineRoom.id, winMode, speedMs: speedCfg.ms, sharedPot, customStake }, (res) => {
             if (!res?.success && res?.error) addToast?.(res.error, 'warning');
           })}
           onLeaveRoom={onLeaveRoom}
@@ -606,7 +617,7 @@ export const LoteriaGame = ({
                       ))}
                     </div>
                     <div className="section-label">Velocidad del Cantador</div>
-                    <div className="bot-count-pills">
+                    <div className="bot-count-pills" style={{ marginBottom: '10px' }}>
                       {SPEED_OPTIONS.map(s => (
                         <button
                           key={s.id}
@@ -618,20 +629,63 @@ export const LoteriaGame = ({
                         </button>
                       ))}
                     </div>
+                    <div className="section-label">Pozo de Apuesta Online</div>
+                    <div className="bot-count-pills" style={{ marginBottom: '8px' }}>
+                      <button
+                        type="button"
+                        className={`bot-count-pill ${!sharedPot ? 'active' : ''}`}
+                        onClick={() => setSharedPot(false)}
+                      >
+                        Premio Estándar
+                      </button>
+                      <button
+                        type="button"
+                        className={`bot-count-pill ${sharedPot ? 'active' : ''}`}
+                        onClick={() => setSharedPot(true)}
+                      >
+                        💰 Pozo Compartido
+                      </button>
+                    </div>
+                    {sharedPot && (
+                      <div className="bot-count-pills">
+                        {[20, 50, 100].map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            className={`bot-count-pill mini ${customStake === amt ? 'active' : ''}`}
+                            onClick={() => setCustomStake(amt)}
+                          >
+                            🪙 {amt} c/u
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </>
                 )}
               </div>
               <div className="loteria-preview-wrap">
                 <div className="loteria-preview-top">
                   <strong>Tu Tabla</strong>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    style={{ padding: '4px 10px', fontSize: '0.8rem' }}
-                    onClick={() => socket.emit('rerollLoteriaTabla', { roomId: onlineRoom.id })}
-                  >
-                    <RefreshCw size={13} /> Cambiar Tabla
-                  </button>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    {LOTERIA_TABLA_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className="bot-count-pill mini"
+                        onClick={() => socket.emit('setLoteriaTabla', { roomId: onlineRoom.id, tablaIds: preset.ids })}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ padding: '4px 10px', fontSize: '0.8rem' }}
+                      onClick={() => socket.emit('rerollLoteriaTabla', { roomId: onlineRoom.id })}
+                    >
+                      <RefreshCw size={13} /> Aleatoria
+                    </button>
+                  </div>
                 </div>
                 <div className="loteria-tabla mini">
                   {myOnlineTabla.map((c, idx) => (
@@ -769,6 +823,8 @@ export const LoteriaGame = ({
                   onJoinOnlineRoom={handleJoinOnlineRoom}
                   roomInput={roomInput}
                   onChangeRoomInput={onChangeRoomInput}
+                  allowTurnTimer={false}
+                  allowSeries={false}
                 />
               </div>
             )}
@@ -854,6 +910,9 @@ export const LoteriaGame = ({
           </div>
 
           <div className="top-bar-right">
+            {isOnline && onlineRoom.sharedPot && (
+              <span className="count-chip near-win-chip">💰 Pozo: 🪙 {onlineRoom.pot || activeReward}</span>
+            )}
             <span className="count-chip score-chip">Cartas: {displayCalledCount} / 54</span>
             <button className="icon-btn" onClick={onOpenShop}><Palette size={17} color="#fbbf24" /></button>
             <button className="icon-btn" onClick={openLoteriaGuide}><BookOpen size={17} /></button>
@@ -861,6 +920,8 @@ export const LoteriaGame = ({
             <button className="icon-btn" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
           </div>
         </header>
+
+        {isOnline && <TableSocialBar socket={socket} room={onlineRoom} compact />}
 
         <AnimatePresence>
           {displayFinished && (
@@ -893,9 +954,11 @@ export const LoteriaGame = ({
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '18px' }}>
                   {isOnline ? (
                     <>
-                      <button className="btn btn-gold" onClick={() => socket.emit('startLoteriaRoom', { roomId: onlineRoom.id })}>
-                        <RotateCcw size={16} /> Jugar Otra
-                      </button>
+                      {!onlineRoom.isSpectator && (
+                        <button className="btn btn-gold" onClick={() => socket.emit('startLoteriaRoom', { roomId: onlineRoom.id })}>
+                          <RotateCcw size={16} /> Jugar Otra
+                        </button>
+                      )}
                       <button className="btn btn-ghost" onClick={onLeaveRoom}>Salir de Sala</button>
                     </>
                   ) : (
@@ -963,57 +1026,68 @@ export const LoteriaGame = ({
           </div>
 
           <div className="loteria-main glass">
-            <div className="siete-zone-header">
-              <span>🙋 Tabla de {playerName} — Toca las cartas cantadas</span>
-              <span className="count-chip selected-chip">{displayMarkedSet.size} / 16 🫘</span>
-            </div>
+            {isOnline && onlineRoom.isSpectator ? (
+              <div className="siete-placeholder" style={{ minHeight: '260px', textAlign: 'center', padding: '24px' }}>
+                <div>
+                  <strong style={{ display: 'block', color: 'var(--gold)', marginBottom: '6px' }}>👁️ Modo Espectador</strong>
+                  <span>Siguiendo el cantador y el avance en vivo de la mesa ({displayCalledCount}/54 cartas).</span>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="siete-zone-header">
+                  <span>🙋 Tabla de {playerName} — Toca las cartas cantadas</span>
+                  <span className="count-chip selected-chip">{displayMarkedSet.size} / 16 🫘</span>
+                </div>
 
-            <div className="action-bar loteria-claim-bar glass" style={{ marginBottom: '4px', justifyContent: 'center' }}>
-              <button
-                type="button"
-                className={`btn btn-gold ${playerHasPattern ? 'pulse-btn' : ''}`}
-                disabled={!playerHasPattern}
-                style={{ opacity: playerHasPattern ? 1 : 0.45 }}
-                onClick={handleClaimLoteria}
-              >
-                <Coins size={18} />
-                🎺 ¡GRITAR LOTERÍA! (+🪙 {activeReward})
-              </button>
-            </div>
-
-            <div className="loteria-tabla">
-              {displayTabla.map((c, idx) => {
-                const isMarked = displayMarkedSet.has(idx);
-                const isCalled = calledIdSet.has(c.id);
-                return (
+                <div className="action-bar loteria-claim-bar glass" style={{ marginBottom: '4px', justifyContent: 'center' }}>
                   <button
-                    key={`${c.id}-${idx}`}
                     type="button"
-                    className={`loteria-cell vintage-card ${isMarked ? 'marked' : ''} ${isCalled && !isMarked ? 'called-hint' : ''}`}
-                    style={{ '--card-bg': c.bg, '--card-accent': c.accent }}
-                    onClick={() => handleToggleCell(idx, c)}
+                    className={`btn btn-gold ${playerHasPattern ? 'pulse-btn' : ''}`}
+                    disabled={!playerHasPattern}
+                    style={{ opacity: playerHasPattern ? 1 : 0.45 }}
+                    onClick={handleClaimLoteria}
                   >
-                    <span className="loteria-cell-num" style={{ color: c.accent }}>{c.id}</span>
-                    <LoteriaArtwork id={c.id} bg={c.bg} accent={c.accent} compact />
-                    <span className="loteria-cell-name">{c.name}</span>
-                    <AnimatePresence>
-                      {isMarked && (
-                        <motion.span
-                          key="bean"
-                          initial={{ scale: 2.1, opacity: 0, rotate: -20 }}
-                          animate={{ scale: 1, opacity: 1, rotate: 0 }}
-                          exit={{ scale: 0.4, opacity: 0 }}
-                          transition={{ type: 'spring', stiffness: 420, damping: 20 }}
-                          className="loteria-bean"
-                        >
-                          <LoteriaBeanStamp />
-                        </motion.span>
-                      )}
-                    </AnimatePresence>
+                    <Coins size={18} />
+                    🎺 ¡GRITAR LOTERÍA! (+🪙 {activeReward})
                   </button>
-                );
-              })}
-            </div>
+                </div>
+
+                <div className="loteria-tabla">
+                  {displayTabla.map((c, idx) => {
+                    const isMarked = displayMarkedSet.has(idx);
+                    const isCalled = calledIdSet.has(c.id);
+                    return (
+                      <button
+                        key={`${c.id}-${idx}`}
+                        type="button"
+                        className={`loteria-cell vintage-card ${isMarked ? 'marked' : ''} ${isCalled && !isMarked ? 'called-hint' : ''}`}
+                        style={{ '--card-bg': c.bg, '--card-accent': c.accent }}
+                        onClick={() => handleToggleCell(idx, c)}
+                      >
+                        <span className="loteria-cell-num" style={{ color: c.accent }}>{c.id}</span>
+                        <LoteriaArtwork id={c.id} bg={c.bg} accent={c.accent} compact />
+                        <span className="loteria-cell-name">{c.name}</span>
+                        <AnimatePresence>
+                          {isMarked && (
+                            <motion.span
+                              key="bean"
+                              initial={{ scale: 2.1, opacity: 0, rotate: -20 }}
+                              animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                              exit={{ scale: 0.4, opacity: 0 }}
+                              transition={{ type: 'spring', stiffness: 420, damping: 20 }}
+                              className="loteria-bean"
+                            >
+                              <LoteriaBeanStamp markerId={equippedLoteriaMarker} />
+                            </motion.span>
+                          )}
+                        </AnimatePresence>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>

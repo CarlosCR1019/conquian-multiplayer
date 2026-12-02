@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const {
   SUITS,
   VALUES,
+  CONQUIAN_VARIANTS,
+  getConquianVariantConfig,
   generateDeck,
   isValidTercia,
   isValidCorrida,
@@ -398,4 +400,30 @@ test('recycleDiscardIntoDeck and resolveOfferPass recycle burned discard once be
 
   // Helper itself refuses when deck still has cards
   assert.equal(recycleDiscardIntoDeck({ deck: [c('oros', 1)], discard: [c('oros', 2)], deckRecycles: 0 }).recycled, false);
+});
+
+test('getConquianVariantConfig and canDeclareConquian support 10-card Conquian variant', () => {
+  const classic = getConquianVariantConfig('unknown-variant');
+  assert.equal(classic.id, CONQUIAN_VARIANTS.classic9.id);
+  assert.equal(classic.handSize, 8);
+  assert.equal(classic.winTarget, 9);
+
+  const tenCfg = getConquianVariantConfig('ten10');
+  assert.equal(tenCfg.id, 'ten10');
+  assert.equal(tenCfg.handSize, 9);
+  assert.equal(tenCfg.winTarget, 10);
+
+  // 9 cards on table (3-card tercia + 3-card corrida + 3-card corrida = 9) is invalid for ten10 without 10th card
+  const own9 = [
+    c('oros', 1), c('copas', 1), c('espadas', 1),
+    c('copas', 2), c('copas', 3), c('copas', 4),
+    c('bastos', 5), c('bastos', 6), c('bastos', 7)
+  ];
+  assert.equal(canDeclareConquian(own9, [], null, 10).valid, false);
+
+  // Taking bastos-10 from topDiscard completes 10 cards (bastos 5-6-7-10 + oros/copas/espadas)
+  const win10 = canDeclareConquian(own9, [], c('bastos', 10), 10);
+  assert.equal(win10.valid, true);
+  assert.equal(win10.useTopDiscard, true);
+  assert.equal(win10.melds.reduce((sum, m) => sum + m.cards.length, 0), 10);
 });

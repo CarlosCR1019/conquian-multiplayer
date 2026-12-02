@@ -5,6 +5,7 @@ const {
   sanitizePartyRoom,
   createBriscaDeckForPlayers,
   resolveBriscaTrickMulti,
+  findAvailableBriscaCantos,
   placeDominoTile,
   resolveBlockedDomino,
   checkLoteriaWin,
@@ -156,4 +157,25 @@ test('pruneDisconnectedHumans removes stale disconnected seats, clears timers, a
   assert.ok(room.players.bot_1);
   clearTimeout(clearWrapper);
   assert.equal(cleared, false);
+});
+
+test('findAvailableBriscaCantos detects Las 40 on trump suit, Las 20 on side suits, and blocks duplicates', () => {
+  const hand = [
+    { id: 'oros-11', suit: 'oros', value: 11 },
+    { id: 'oros-12', suit: 'oros', value: 12 },
+    { id: 'copas-11', suit: 'copas', value: 11 },
+    { id: 'copas-12', suit: 'copas', value: 12 },
+    { id: 'espadas-11', suit: 'espadas', value: 11 }
+  ];
+
+  const cantos = findAvailableBriscaCantos(hand, 'oros', []);
+  assert.equal(cantos.length, 2);
+  const orosCanto = cantos.find((c) => c.suit === 'oros');
+  const copasCanto = cantos.find((c) => c.suit === 'copas');
+  assert.equal(orosCanto?.points, 40);
+  assert.equal(copasCanto?.points, 20);
+
+  const afterDeclared = findAvailableBriscaCantos(hand, 'oros', ['oros']);
+  assert.equal(afterDeclared.length, 1);
+  assert.equal(afterDeclared[0].suit, 'copas');
 });

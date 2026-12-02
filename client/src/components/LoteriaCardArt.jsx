@@ -661,7 +661,46 @@ export function LoteriaArtwork({ id, bg = '#fff7ed', accent = '#9a3412', compact
   );
 }
 
-export function LoteriaBeanStamp() {
+export function LoteriaBeanStamp({ markerId = 'frijol' }) {
+  if (markerId === 'ficha_oro') {
+    return (
+      <svg viewBox="0 0 64 64" className="loteria-bean-svg" aria-hidden="true">
+        <ellipse cx="32" cy="54" rx="18" ry="5" fill="rgba(0,0,0,0.4)" />
+        <circle cx="32" cy="31" r="20" fill="#d97706" stroke="#fde68a" strokeWidth="3" />
+        <circle cx="32" cy="31" r="14" fill="none" stroke="#fef3c7" strokeWidth="2" strokeDasharray="4 3" />
+        <text x="32" y="36" textAnchor="middle" fontSize="14" fontWeight="900" fill="#fef3c7">★</text>
+      </svg>
+    );
+  }
+  if (markerId === 'moneda_plata') {
+    return (
+      <svg viewBox="0 0 64 64" className="loteria-bean-svg" aria-hidden="true">
+        <ellipse cx="32" cy="54" rx="18" ry="5" fill="rgba(0,0,0,0.4)" />
+        <circle cx="32" cy="31" r="20" fill="#94a3b8" stroke="#f8fafc" strokeWidth="3" />
+        <circle cx="32" cy="31" r="13" fill="#64748b" stroke="#e2e8f0" strokeWidth="1.5" />
+        <text x="32" y="36" textAnchor="middle" fontSize="14" fontWeight="900" fill="#f8fafc">$</text>
+      </svg>
+    );
+  }
+  if (markerId === 'corcholata') {
+    return (
+      <svg viewBox="0 0 64 64" className="loteria-bean-svg" aria-hidden="true">
+        <ellipse cx="32" cy="54" rx="18" ry="5" fill="rgba(0,0,0,0.4)" />
+        <circle cx="32" cy="31" r="20" fill="#dc2626" stroke="#fca5a5" strokeWidth="3" strokeDasharray="5 2" />
+        <circle cx="32" cy="31" r="13" fill="#b91c1c" stroke="#fef2f2" strokeWidth="2" />
+        <circle cx="32" cy="31" r="5" fill="#fef3c7" />
+      </svg>
+    );
+  }
+  if (markerId === 'jade') {
+    return (
+      <svg viewBox="0 0 64 64" className="loteria-bean-svg" aria-hidden="true">
+        <ellipse cx="32" cy="54" rx="18" ry="5" fill="rgba(0,0,0,0.4)" />
+        <polygon points="32,10 50,24 44,48 20,48 14,24" fill="#10b981" stroke="#a7f3d0" strokeWidth="2.8" />
+        <polygon points="32,18 42,27 38,42 26,42 22,27" fill="#047857" stroke="#6ee7b7" strokeWidth="1.5" />
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 64 64" className="loteria-bean-svg" aria-hidden="true">
       <ellipse cx="32" cy="52" rx="18" ry="6" fill="rgba(0,0,0,0.45)" />
